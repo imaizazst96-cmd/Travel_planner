@@ -2,8 +2,10 @@
 import streamlit as st
 import plotly.express as px
 from tripmate.ui.export import plain_text, budget_csv, pdf_bytes
+from tripmate.ui.maps import render_trip_map
+from tripmate.ui.weather import render_weather
 
-def render_dashboard(state):
+def render_dashboard(state,settings=None):
     p=state.plan
     if state.notices:
         for n in state.notices: st.warning(n)
@@ -14,6 +16,8 @@ def render_dashboard(state):
         st.divider()
         st.header(f"Your trip to {r.destination}")
         st.caption(f"{r.start_date:%d %b %Y} – {r.end_date:%d %b %Y}  ·  {r.days} days  ·  {r.travelers} traveler(s)")
+        if not state.research.attractions:
+            st.error("No sourced attractions were successfully extracted. This is only a partial budget/schedule draft, not a usable sightseeing itinerary. Inspect actual search sources below or try Ask TripMate.")
         a,b,c=st.columns(3)
         a.metric("Trip budget",f"{r.currency} {r.budget:,.0f}")
         b.metric("Known estimated cost",f"{r.currency} {p.known_total:,.0f}")
@@ -21,7 +25,7 @@ def render_dashboard(state):
         if p.known_total>r.budget: st.error(f"Known estimated costs exceed the budget by {r.currency} {p.known_total-r.budget:,.2f}.")
         elif p.incomplete: st.warning("Budget incomplete — some costs are unknown. The displayed amount is a lower bound, not a confirmed total.")
         else: st.success("Within estimated budget; verify prices before booking.")
-        itinerary,weather,budget,discover,packing=st.tabs(["Itinerary","Weather","Budget","Discover","Packing"])
+        itinerary,weather,map_tab,budget,discover,packing=st.tabs(["Itinerary","Weather","Map","Budget","Discover","Packing"])
         with itinerary:
             selected=st.selectbox("Choose day",range(len(p.days)),format_func=lambda i:f"Day {i+1} · {p.days[i].date:%a, %d %b}")
             d=p.days[selected]
@@ -34,30 +38,32 @@ def render_dashboard(state):
                     details.write(slot.description or "Activity")
                     if slot.setting:
                         details.caption(f"{slot.setting.title()} • "+("Cost unknown" if slot.cost is None else f"{r.currency} {slot.cost:,.2f} group estimate"))
+                    if slot.weather_note: details.caption(slot.weather_note)
+                    if slot.map_place:
+                        from tripmate.ui.maps import search_link
+                        details.link_button("View location",search_link(f"{slot.map_place.latitude:.6f},{slot.map_place.longitude:.6f}"))
                     if slot.source_ids: details.caption("Sources: "+", ".join(slot.source_ids))
             st.write(f"Known daily cost: **{r.currency} {d.known_cost:,.2f}**")
             if d.unknown_costs: st.caption("Unknown costs: "+", ".join(d.unknown_costs))
             if d.alternatives: st.write("Indoor alternatives: "+", ".join(d.alternatives))
         with weather:
-            w=state.weather
-            if not w or not w.days:
-                st.info(w.message if w else "Forecast unavailable.")
-            else:
-                st.caption(w.message+" Location: "+w.location)
-                for i in range(0,len(w.days),4):
-                    cols=st.columns(min(4,len(w.days)-i))
-                    for col,day in zip(cols,w.days[i:i+4]):
-                        with col.container(border=True):
-                            st.caption(day.date.strftime("%a %d %b"))
-                            st.markdown(f"**{day.condition}**")
-                            st.metric("High / low °C",f"{day.high if day.high is not None else '—'} / {day.low if day.low is not None else '—'}")
-                            st.caption(f"Rain: {day.rain_probability if day.rain_probability is not None else '—'}% · Wind: {day.wind_kmh if day.wind_kmh is not None else '—'} km/h")
-                fig=px.line(x=[d.date for d in w.days],y=[[d.high for d in w.days],[d.low for d in w.days]],markers=True,labels={"x":"Date","value":"Temperature °C"})
-                for trace,label,color in zip(fig.data,["High","Low"],["#147D70","#D4A373"]):
-                    trace.name=label; trace.line.color=color
-                fig.update_layout(legend_title_text="",height=320,margin=dict(t=10,b=10,l=10,r=10))
-                st.plotly_chart(fig,width="stretch")
-            st.caption("Weather data: Open-Meteo · Forecasts may change. Verify local advisories.")
+            if settings and st.button("Refresh forecasts and rebuild schedule",width="stretch",key="refresh-weather"):
+                from tripmate.tools.weather_checker import WeatherCheckerTool
+                from tripmate.tools.itinerary_generator import ItineraryGeneratorTool
+                with st.spinner("Refreshing actual forecasts and adjusting the itinerary…"):
+                    state.weather=None; state.place_weather={}; state.recovery=True
+                    WeatherCheckerTool(settings,state)._run(r.destination)
+                    ItineraryGeneratorTool(state)._run("preferences")
+                    state.recovery=False
+                st.rerun()
+            render_weather(state.weather,r.start_date,r.end_date,key="destination-weather")
+            if state.place_weather:
+                names=list(state.place_weather)
+                name=st.selectbox("See weather at an individual mapped attraction",names,
+                    format_func=lambda n:state.place_weather[n].location)
+                render_weather(state.place_weather[name],r.start_date,r.end_date,key="site-weather",chart=False)
+        with map_tab:
+            render_trip_map(state)
         with budget:
             st.progress(min(1.0,p.known_total/r.budget),text=f"{p.known_total/r.budget:.0%} of budget in known expenses")
             rows=[{"Category":l.category,"Amount":l.amount,"Basis":l.note,"Sources":", ".join(l.source_ids)} for l in p.budget_lines]
