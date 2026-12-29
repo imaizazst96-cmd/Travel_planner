@@ -33,8 +33,9 @@ def test_workflow_recovery(req,settings):
         self._state.weather=Weather(status="unavailable",message="No test forecast")
         self._state.record("Weather Specialist",self.name,"unavailable",.1,"No test forecast")
         return self._state.weather.model_dump_json()
-    with patch.object(workflow,"run_task",side_effect=fake_task),patch.object(DestinationSearchTool,"_run",search),patch.object(WeatherCheckerTool,"_run",weather):
+    with patch.object(workflow,"run_task",side_effect=fake_task),patch.object(DestinationSearchTool,"_run",search),patch.object(WeatherCheckerTool,"_run",weather),patch.object(workflow,"research_budget_prices") as price_research:
         state=workflow.plan_trip(settings,req)
+    price_research.assert_called_once()
     assert calls==["coordinator","research","research","weather","planner"]
     assert state.plan and len(state.plan.days)==3
     assert all(e.recovery for e in state.events)
