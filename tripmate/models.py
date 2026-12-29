@@ -38,6 +38,15 @@ class Intake(BaseModel):
     request: TravelRequest | None = None
     missing: list[str] = Field(default_factory=list)
     question: str = ""
+    assumptions: list[str] = Field(default_factory=list, max_length=10)
+    # Runtime metadata, set by the application rather than trusted from the LLM.
+    execution: Literal["crewai", "groq_json"] = "crewai"
+
+    @model_validator(mode="after")
+    def require_request_or_clarification(self):
+        if self.request is None and not (self.missing or self.question.strip()):
+            raise ValueError("A request or clarification is required.")
+        return self
 
 class Source(BaseModel):
     id: str
