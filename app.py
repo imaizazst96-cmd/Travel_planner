@@ -37,6 +37,16 @@ with st.sidebar:
     st.caption("Planning only — no bookings or payments.")
 
 from tripmate.ui.chat import render_chat
+# Chat can hand a complete request to the full planner without losing it.
+# This runs before creating the navigation/text widgets.
+pending=st.session_state.pop("pending_trip_prompt",None)
+if pending:
+    st.session_state["main_page"]="Plan a trip"
+    st.session_state["planning_mode"]="Describe your trip"
+    st.session_state["trip_request_text"]=pending
+    st.session_state["trip_currency_hint"]="Auto"
+    st.session_state["auto_understand"]=True
+    st.session_state.pop("intake",None)
 default_page=1 if "result" in st.session_state else 0
 page=st.radio("Explore TripMate",["Ask TripMate","Plan a trip"],index=default_page,horizontal=True,key="main_page")
 if page=="Ask TripMate":
@@ -44,16 +54,20 @@ if page=="Ask TripMate":
     st.stop()
 
 st.header("Plan your trip")
-mode=st.radio("Planning mode",["Describe your trip","Customize your trip"],horizontal=True)
+mode=st.radio("Planning mode",["Describe your trip","Customize your trip"],horizontal=True,key="planning_mode")
 request=None
 coordinator_done=False
 coordinator_method="crewai"
 if mode=="Describe your trip":
-    text=st.text_area("Where would you like to go?",placeholder="Plan a 3-day trip from Mingora to Islamabad, Pakistan, starting 15 January for two people, PKR 50,000. Include nature and local food.",height=115,max_chars=2500)
+    text=st.text_area("Where would you like to go?",placeholder="Plan a 3-day trip from Mingora to Islamabad, Pakistan, starting 15 January for two people, PKR 50,000. Include nature and local food.",height=160,max_chars=2500,key="trip_request_text")
     hint=st.selectbox("Budget currency (if not stated above)",
                       ["Auto","PKR","USD","EUR","GBP","AED","SAR","CAD","AUD","TRY","INR","JPY","CNY"],
-                      help="Auto infers PKR for clear domestic Pakistan trips, otherwise asks. Explicit currency in your request takes priority.")
-    if st.button("Understand my request",type="primary",disabled=bool(settings.missing()) or not text.strip(),width="stretch"):
+                      help="Auto infers PKR for clear domestic Pakistan trips, otherwise asks. Explicit currency in your request takes priority.",key="trip_currency_hint")
+    auto=st.session_state.pop("auto_understand",False)
+    if auto:
+        st.info("I've moved your complete request to the trip planner. Review the extracted details before generating the itinerary.")
+    understand_clicked=st.button("Understand my request",type="primary",disabled=bool(settings.missing()) or not text.strip(),width="stretch")
+    if (understand_clicked or auto) and not settings.missing() and text.strip():
         st.session_state.pop("intake",None)
         with st.spinner("Travel Coordinator is extracting your preferences…"):
             try:
@@ -76,6 +90,9 @@ if mode=="Describe your trip":
             r=intake.request
             st.success(f"{r.origin} → {r.destination} · {r.start_date:%d %b %Y} to {r.end_date:%d %b %Y} · {r.days} days · {r.travelers} travelers · {r.currency} {r.budget:,.2f} total")
             st.caption(f"Interests: {', '.join(r.interests) or 'Flexible'} · {r.pace} pace · {r.accommodation} accommodation · Transport: {r.transport}")
+            st.caption(f"Rooms: {r.rooms if r.rooms else 'Auto'} · Include round-trip transport: {'Yes' if r.include_intercity else 'No'}")
+            if r.notes:
+                st.write("Additional requirements: "+r.notes)
             for line in intake.assumptions:
                 st.caption("Assumption: "+line)
             st.caption("Please confirm the dates, group size, transport, and budget currency before continuing. Edit your request if any detail is wrong.")

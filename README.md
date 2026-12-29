@@ -1,3 +1,17 @@
+# TripMate AI v5 — Smart request routing fix
+
+**Fixed:** comprehensive travel-planning prompts entered on the Ask TripMate page were previously routed to the weather-only tool because the chat checked for the word "weather" before recognizing a trip-planning request.
+
+- Complete trip requests now take priority and transfer the original prompt into **Plan a trip → Describe your trip** automatically.
+- Travel Coordinator extracts the details immediately. Review them and click **Confirm & generate travel plan** once. Full destination research, forecast, maps, itinerary, budget and packing tools then run in the established v4 workflow.
+- Normal destination questions continue to use actual Tavily search. Weather-only questions continue to use Open-Meteo. Explicit combined discovery + weather questions retrieve both rather than ignoring the discovery request.
+- Regional trip preferences, including specific destinations and winter planning requirements, are retained in the coordinator's notes. This application still uses a primary trip base and does not guarantee exact driving routes or multi-hotel booking availability.
+- If the local language-based intent router does not recognize a full trip request, select **Plan a trip → Describe your trip** directly. This is also the immediate workaround for older versions.
+
+**Deployment:** Apply the patch on top of v4. No new API keys, packages or folders. The new regression tests use mock provider data and Streamlit's actual AppTest UI interaction. Live calls require your existing API credentials.
+
+---
+
 # TripMate AI v4 — Evidence-based budget planner
 
 The Budget tab now displays a **group spending allocation** (Travel, Food, Stay, Recreation, Emergency / buffer), an independent **known cost estimate**, price ranges, missing-price status, a doughnut chart, daily expenses and links to source quotations. All caps add up to the submitted budget exactly to two decimal places.

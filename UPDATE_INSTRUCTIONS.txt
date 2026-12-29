@@ -1,21 +1,22 @@
-TRIPMATE AI v4 — PRICE RESEARCH AND BUDGET ALLOCATION
-Apply this patch on top of your existing v3 repository. Do not upload the ZIP itself.
+TripMate AI v5 — Comprehensive prompt routing fix
+Apply on top of your existing v4 project.
 
-1. Extract the ZIP.
-2. Replace the root app.py and README.md. The .env.example update is optional (it contains no real secrets).
-3. Open the existing tripmate/ folder in GitHub. Replace config.py, models.py, state.py, workflow.py. Add budget.py.
-4. Open tripmate/tools/. Replace destination_search.py and itinerary_generator.py.
-5. Open tripmate/ui/. Replace dashboard.py and export.py. Add budget.py.
-6. Optional for deploying; recommended for testing: in tests/ replace test_workflow.py and add test_budget.py.
-7. Commit the changes and wait for Streamlit Cloud to redeploy. If it doesn't, use Manage app / Reboot app.
-Do not delete your existing files, requirements.txt, Streamlit configuration, secrets or other folders. Keep all v3 chat, weather and map modules.
+1. Extract this ZIP (do not upload the ZIP itself).
+2. At GitHub repository root: replace app.py and README.md.
+3. In tripmate/: replace chat.py and workflow.py.
+4. In tripmate/ui/: replace chat.py (this is DIFFERENT from tripmate/chat.py).
+5. Optional: upload tests/test_intent_routing.py in existing tests/ folder.
+6. Commit and wait for Streamlit to redeploy or reboot from Manage app.
 
-No new API keys, packages, folders or mandatory secrets.
-Existing GROQ_API_KEY and TAVILY_API_KEY still work.
-Optional Streamlit secret: BUDGET_SEARCH_CALLS = "3" (0–3 extra Tavily search requests per trip).
- 
-Test after deployment:
-Plan a trip from Swat to Gilgit from Jan 5 to Jan 10, 2027, 3 friends, total budget PKR 60,000, by road, including round-trip transportation. Select budget accommodation and confirm any defaults.
-Open Budget tab, see spending caps that sum to PKR 60,000; inspect actual source quotes and unknown-price labels. No specific prices are promised for this test.
-If prices are unavailable: the app deliberately provides provisional caps, not fabricated market prices. Prices depend on search availability, source quality, dates and supplier. Forecasts remain limited to available Open-Meteo data.
-All 44 offline tests passed; external live provider responses were mocked and not verified using your API keys. To repeat locally: pip install -r requirements-dev.txt; python -m pytest -q.
+Do NOT re-upload earlier versions or delete any other files. No new folders, packages or APIs.
+Existing budget/weather/map modules and secrets remain intact.
+
+Retest: paste the same full Swat-to-Gilgit comprehensive travel prompt into Ask TripMate.
+It should switch automatically to Plan a trip and extract the full request; click Confirm & generate travel plan.
+The itinerary, weather, map, budget, discover and packing tabs should appear if the workflow can obtain and process data.
+API errors, missing forecasts, unsupported prices or unmapped locations remain explicitly disclosed.
+To test weather-only routing: Ask TripMate > What is the weather in Gilgit tomorrow?
+To test normal Q&A: Ask TripMate > Give me five famous places in Swat.
+To test mixed Q&A: Ask TripMate > Recommend five places in Swat and check the weather for tomorrow.
+
+58 offline tests passed, including exact reproduction of the former routing issue and Streamlit UI handoff, confirmation and result tabs with mocked providers. Not tested against live APIs using your keys.
