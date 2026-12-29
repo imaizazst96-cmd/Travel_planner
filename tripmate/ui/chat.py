@@ -37,7 +37,7 @@ def show_reply(answer,index,settings):
 def render_chat(settings):
     c1,c2=st.columns([4,1])
     c1.header("Ask TripMate")
-    c1.caption("Ask any travel question, discover destinations, check dates and follow up naturally.")
+    c1.caption("Ask travel questions or describe an entire trip. Complete trip requests open the travel planner automatically.")
     if c2.button("New chat",width="stretch"):
         st.session_state["chat_messages"]=[]
         st.rerun()
@@ -45,7 +45,7 @@ def render_chat(settings):
     prompt=None
     if not messages:
         with st.chat_message("assistant"):
-            st.write("Hi! I can research places, check real forecasts, answer travel questions and help you understand your saved itinerary. Where would you like to go?")
+            st.write("Hi! I can research places, check real forecasts, answer travel questions, plan a complete trip and help you understand your saved itinerary. Where would you like to go?")
         examples=["Give me 5 famous places in Swat","What is the weather in Gilgit tomorrow?","What should I know before visiting Hunza?"]
         for col,f in zip(st.columns(3),examples):
             if col.button(f,width="stretch",disabled=bool(settings.missing())): prompt=f
@@ -64,6 +64,10 @@ def render_chat(settings):
                 try:
                     answer=answer_question(settings,prompt,history,st.session_state.get("result"))
                     messages.append({"role":"assistant","text":answer.reply.answer,"response":answer})
+                    if answer.planning_prompt:
+                        # Update navigation widgets BEFORE rendering them on the
+                        # next run; Streamlit forbids mutating an active widget.
+                        st.session_state["pending_trip_prompt"]=answer.planning_prompt
                 except Exception:
                     messages.append({"role":"assistant","text":"The request failed. Check provider configuration or quota and retry. No result was fabricated."})
         st.rerun()
