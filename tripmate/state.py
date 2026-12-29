@@ -11,6 +11,7 @@ class RunState:
     sources: dict[str, Source] = field(default_factory=dict)
     search_cache: dict[str, str] = field(default_factory=dict)
     search_attempts: int = 0
+    budget_search_attempts: int = 0
     weather: Weather | None = None
     research: Research = field(default_factory=Research)
     mapped_places: dict[str, MapPlace] = field(default_factory=dict)

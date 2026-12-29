@@ -66,6 +66,11 @@ class Estimate(BaseModel):
     currency: str = Field(min_length=3, max_length=3)
     source_ids: list[str] = Field(min_length=1, max_length=4)
     note: str = Field(default="", max_length=300)
+    # Exact text from one retrieved source and its original price unit.
+    quote: str = Field(default="", max_length=500)
+    basis: str = Field(default="", max_length=80)
+    min_amount: float | None = Field(default=None, ge=0, le=1e10, allow_inf_nan=False)
+    max_amount: float | None = Field(default=None, ge=0, le=1e10, allow_inf_nan=False)
 
 class Attraction(BaseModel):
     name: str = Field(min_length=1, max_length=120)
@@ -89,6 +94,17 @@ class Research(BaseModel):
     accommodation_notes: list[str] = Field(default_factory=list, max_length=6)
     transport_notes: list[str] = Field(default_factory=list, max_length=6)
     food_notes: list[str] = Field(default_factory=list, max_length=6)
+
+class ActivityQuote(BaseModel):
+    name: str
+    estimate: Estimate
+
+class BudgetResearch(BaseModel):
+    room_per_night: Estimate | None = None
+    food_per_person_day: Estimate | None = None
+    local_transport_group_day: Estimate | None = None
+    intercity_per_person_roundtrip: Estimate | None = None
+    activity_fees: list[ActivityQuote] = Field(default_factory=list,max_length=15)
 
 class MapPlace(BaseModel):
     """Coordinates come only from a geocoding API, never from an LLM."""
@@ -158,6 +174,9 @@ class Slot(BaseModel):
     source_ids: list[str] = Field(default_factory=list)
     weather_note: str = ""
     map_place: MapPlace | None = None
+    cost_quote: str = ""
+    cost_low: float | None = None
+    cost_high: float | None = None
 
 class DailyPlan(BaseModel):
     date: date
@@ -172,6 +191,28 @@ class BudgetLine(BaseModel):
     amount: float | None = None
     note: str = ""
     source_ids: list[str] = Field(default_factory=list)
+    complete: bool = True
+    low: float | None = None
+    high: float | None = None
+    quotes: list[str] = Field(default_factory=list)
+
+class BudgetAllocationLine(BaseModel):
+    category: str
+    cap: float
+    known_estimate: float | None = None
+    estimate_low: float | None = None
+    estimate_high: float | None = None
+    complete: bool = False
+    basis: str
+    source_ids: list[str] = Field(default_factory=list)
+
+class BudgetAllocation(BaseModel):
+    total_budget: float
+    lines: list[BudgetAllocationLine]
+    known_estimate: float
+    known_shortfall: float
+    status: str
+    notes: list[str]
 
 class Plan(BaseModel):
     request: TravelRequest
@@ -185,6 +226,7 @@ class Plan(BaseModel):
     status: str
     warnings: list[str]
     packing: list[str]
+    allocation: BudgetAllocation | None = None
 
 class ToolEvent(BaseModel):
     agent: str
