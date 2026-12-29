@@ -1,0 +1,44 @@
+TripMate AI v3 — Upgrade your EXISTING repository
+===================================================
+No new top-level folders, required API keys, dependencies or secrets. This package includes the v2 coordinator fix.
+Extract the ZIP and upload files into the matching existing GitHub folder. Overwrite same-named files, add new ones.
+
+Repository root:
+  app.py (replace)
+  README.md (replace)
+
+tripmate/:
+  chat.py (new)
+  geo.py (new)
+  models.py (replace)
+  state.py (replace)
+  workflow.py (replace)
+
+tripmate/tools/:
+  destination_search.py (replace)
+  weather_checker.py (replace)
+  itinerary_generator.py (replace)
+
+tripmate/ui/:
+  chat.py (new)
+  dashboard.py (replace)
+  maps.py (new)
+  weather.py (new)
+
+tests/ (recommended for automated verification):
+  test_coordinator.py (add/replace)
+  test_v3.py (new)
+
+Keep the original requirements.txt, all __init__.py files, config.py, agents.py, styles.css, export.py, and all other files.
+Do not upload actual API keys. Commit each group, then let Streamlit restart/reboot.
+
+Acceptance tests to try on your deployed app:
+1. Ask TripMate: "Give me 5 famous places of Swat." Expect a direct sourced answer, actual Tavily tool event and place cards. Click "Show attraction locations on map" to geocode.
+2. Follow up: "Which are good for families?" Expect a new sourced answer using recent chat context.
+3. Ask: "What is the weather in Gilgit tomorrow?" Expect actual forecast and weather tool event.
+4. Plan a trip: enter your Swat-to-Gilgit travel request with future dates and confirm. Inspect Weather, Map and Itinerary tabs, and tool activity.
+5. Refresh forecasts: app retrieves actual weather and rebuilds the itinerary without extra Groq calls.
+6. For a trip beyond the available horizon, every requested date must appear but missing forecasts must be explicitly unavailable.
+
+Weather and map limitations: Open-Meteo forecasts extend up to 16 days; high-altitude conditions and road closures must be checked locally. Snow/adverse forecasts exclude exposed activities; unavailable days are tentative. Maps display unambiguous OSM feature coordinates; unresolved places show search links. Directions links open Google Maps — no invented driving ETAs. Public Nominatim is for low-volume demonstrations, 1.1-second request spacing per app process, cached and attributed. A higher-volume deployment needs a compatible approved/self-hosted geocoder (NOMINATIM_URL).
+Offline tests mock provider responses; live credentials and deployment are not available here.

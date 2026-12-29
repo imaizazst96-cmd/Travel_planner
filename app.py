@@ -14,7 +14,7 @@ from tripmate.ui.dashboard import render_dashboard
 st.set_page_config(page_title="TripMate AI · Travel Planner",page_icon="🧭",layout="wide")
 st.markdown("<style>"+(Path(__file__).parent/"tripmate/ui/styles.css").read_text()+"</style>",unsafe_allow_html=True)
 st.markdown("""<div class="hero"><div class="brand">TRIPMATE AI &nbsp; / &nbsp; TRAVEL PLANNER</div>
-<h1>Your next adventure awaits.</h1><p>Tell us where you want to go. Get a personalized, researched itinerary with real weather and an estimated budget.</p></div>""",unsafe_allow_html=True)
+<h1>Your next adventure awaits.</h1><p>Ask travel questions, discover real destinations, explore interactive maps and build weather-aware itineraries.</p></div>""",unsafe_allow_html=True)
 st.caption("Cover: Attabad Lake, Hunza — [Zawar sheikh / Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Attabad_lake,_Hunza_Valley,_Pakistan.jpg), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Cropped in display.")
 try:
     settings=Settings.load(st.secrets)
@@ -35,6 +35,13 @@ with st.sidebar:
     st.divider()
     st.caption("Model: "+settings.model)
     st.caption("Planning only — no bookings or payments.")
+
+from tripmate.ui.chat import render_chat
+default_page=1 if "result" in st.session_state else 0
+page=st.radio("Explore TripMate",["Ask TripMate","Plan a trip"],index=default_page,horizontal=True,key="main_page")
+if page=="Ask TripMate":
+    render_chat(settings)
+    st.stop()
 
 st.header("Plan your trip")
 mode=st.radio("Planning mode",["Describe your trip","Customize your trip"],horizontal=True)
@@ -115,13 +122,13 @@ if request:
             result.progress=lambda a,s:None
             st.session_state["result"]=result
             partial=bool(result.notices or not result.plan or result.plan.incomplete or not result.research.attractions or not result.weather or result.weather.status!="available")
-            status.update(label="Plan available with limitations" if partial and result.plan else "Your travel plan is ready" if result.plan else "Planning failed",
-                          state="complete" if result.plan else "error",expanded=partial)
+            status.update(label="No sourced attractions — incomplete draft" if result.plan and not result.research.attractions else "Plan available with limitations" if partial and result.plan else "Your travel plan is ready" if result.plan else "Planning failed",
+                          state="complete" if result.plan and result.research.attractions else "error",expanded=partial)
         except Exception:
             status.update(label="Planning could not finish",state="error")
             st.error("Check your API configuration, model access and service quota. No fabricated result was produced.")
 if "result" in st.session_state:
-    render_dashboard(st.session_state["result"])
+    render_dashboard(st.session_state["result"],settings)
 else:
     st.divider()
     st.subheader("How your trip comes together")

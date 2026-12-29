@@ -1,3 +1,20 @@
+# TripMate AI v3 — Travel assistant + planner
+
+**New in v3**
+- **Ask TripMate** (default): conversational travel Q&A with chat history, direct answers, live Tavily search, actual sources and a map button for named recommendations. No trip dates or budget are required for a simple destination question.
+- **Plan a trip**: natural-language/structured trip preferences, real destination research, maps and forecast-aware Python scheduling. Every requested day appears in the forecast table.
+- **Map**: unambiguous OpenStreetMap/Nominatim feature coordinates for up to 12 researched places. Interactive CARTO basemap, day colors, hover names, addresses and navigation links. Unresolved places show search links, never invented pins.
+- **Weather**: Open-Meteo destination and batched site-specific forecasts, snowfall in cm, temperature, precipitation, wind, advice and a Refresh forecasts/rebuild schedule button. Outdoor and mixed/unknown activities are excluded if adverse weather is detected at the site or base. Unavailable forecast days are marked tentative; no long-range daily weather is invented.
+- **Conversation**: weather questions go to Open-Meteo directly; trip-related follow-ups can use the saved plan. Substantive destination questions execute Tavily; failed search or AI synthesis is disclosed.
+
+**Keys:** Existing GROQ_API_KEY and TAVILY_API_KEY, same model. No new required API key or Python dependency. Maps use public Nominatim only for modest, user-initiated lookups with an application-wide 1.1-second minimum request interval per process, 24-hour in-memory cache, identified User-Agent and OSM attribution. This is not a high-volume public geocoding service. For a larger deployment configure a compatible self-hosted or approved geocoder using NOMINATIM_URL (full search endpoint) and NOMINATIM_USER_AGENT. Do not scale public Nominatim traffic across workers. See https://operations.osmfoundation.org/policies/nominatim/. The map is a point map, not a computed driving route; directions links open Google Maps. Only verified matches get pins and coordinates can represent feature centers rather than entrances.
+
+Open-Meteo offers up to 16 forecast days including the current day; areas and dates outside available coverage cannot be forecast accurately. Use refresh closer to departure. Check official road advisories, winter access, opening hours and local weather; map pins and forecasts are not guarantees of safety.
+
+**Testing:** `python -m pytest -q` runs the offline test suite. The new tests cover the exact Swat Q&A through real CrewAI tool execution with mocked provider responses, fallback search, no-fabrication handling, OSM matching, batched site weather, snow exclusion, missing-day rows and dashboard rendering. Live keys must be checked separately via the app.
+
+---
+
 # TripMate AI
 **Explore smarter. Travel better.** A genuine multi-agent travel planner with CrewAI, Groq, Tavily and Open-Meteo. Four specialized agents, three executable tools, and a responsive Streamlit dashboard.
 
