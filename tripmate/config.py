@@ -10,7 +10,7 @@ class Settings:
     model: str = "groq/openai/gpt-oss-20b"
     max_search_calls: int = 3
     timeout: int = 20
-    budget_search_calls: int = 3
+    budget_search_calls: int = 4
 
     @classmethod
     def load(cls, secrets=None):
@@ -21,7 +21,7 @@ class Settings:
                    get("GROQ_MODEL", "groq/openai/gpt-oss-20b"),
                    min(6, max(1, int(get("MAX_SEARCH_CALLS", "3")))),
                    min(60, max(5, int(get("REQUEST_TIMEOUT", "20")))),
-                   min(3, max(0, int(get("BUDGET_SEARCH_CALLS", "3")))))
+                   min(5, max(0, int(get("BUDGET_SEARCH_CALLS", "4")))))
 
     def missing(self):
         return [k for k, v in [("GROQ_API_KEY", self.groq_key), ("TAVILY_API_KEY", self.tavily_key)] if not v]

@@ -38,6 +38,14 @@ def _includes_place(text,place):
     name=norm(place.split(",")[0])
     return bool(name and re.search(r"(?<!\w)"+re.escape(name)+r"(?!\w)",norm(text)))
 
+def _route_matches(text,req):
+    """Require an actual place-to-place connection, not unrelated mentions."""
+    origin=re.escape(norm(req.origin.split(",")[0]))
+    destination=re.escape(norm(req.destination.split(",")[0]))
+    sep=r"\s*(?:to|[-–—→])\s*"
+    q=norm(text)
+    return bool(origin and destination and re.search(r"(?<!\w)(?:"+origin+sep+destination+"|"+destination+sep+origin+r")(?!\w)",q))
+
 def price_range(quote,currency,context):
     """Extract one explicit price or one explicit range, never an arbitrary number."""
     c=CURRENCY.get(currency)
@@ -49,9 +57,9 @@ def price_range(quote,currency,context):
         c+=r"|Rs\.?"
     c=rf"(?<!\w)(?:{c})(?![A-Za-z])"
     patterns=[
-        rf"{c}\s*(?P<x>{NUM}){RANGE}(?:{c}\s*)?(?P<y>{NUM})(?![\d,.])",
+        rf"{c}\s*(?P<x>{NUM}){RANGE}(?:{c}\s*)?(?P<y>{NUM})(?!\d|[,.]\d)",
         rf"(?<![\d,.])(?P<x>{NUM}){RANGE}(?P<y>{NUM})\s*{c}",
-        rf"{c}\s*(?P<x>{NUM})(?![\d,.])",
+        rf"{c}\s*(?P<x>{NUM})(?!\d|[,.]\d)",
         rf"(?<![\d,.])(?P<x>{NUM})\s*{c}",
     ]
     for idx,pat in enumerate(patterns):
@@ -70,18 +78,18 @@ def price_range(quote,currency,context):
 def check_unit(quote,unit,req):
     """Verify explicit charging unit; return conversion factor + assumption."""
     q=norm(quote)
-    person=bool(re.search(r"(per\s+(?:person|passenger|adult|seat|traveler|traveller)|/\s*(?:person|passenger|seat|adult)|each\s+(?:person|passenger)|per\s+ticket)",q))
+    person=bool(re.search(r"(per\s+(?:person|passenger|adult|seat|traveler|traveller)|/\s*(?:person|passenger|seat|adult|traveler|traveller)|each\s+(?:person|passenger)|per\s+ticket)",q))
     group=bool(re.search(r"per\s+group|group\s+(?:of|fare|price)|/group",q))
     vehicle=bool(re.search(r"per\s+(?:car|vehicle|taxi|jeep)|/\s*(?:car|vehicle|jeep|taxi)|(?:car|vehicle|taxi|jeep)\s+(?:rental|hire|fare)",q))
-    day=bool(re.search(r"per\s+day|/\s*day|daily",q))
-    night=bool(re.search(r"per\s+night|/\s*night|nightly",q))
+    day=bool(re.search(r"per\s+day|/\s*day|daily|a day|each day",q))
+    night=bool(re.search(r"per\s+night|/\s*night|nightly|a night|each night",q))
     one=bool(re.search(r"one[- ]way|single\s+(?:ticket|fare)|each\s+way",q))
     roundtrip=bool(re.search(r"round[- ]trip|return\s+(?:ticket|fare|journey)|two[- ]way",q))
     if unit=="room_night" and night and re.search(r"\b(?:room|rooms|hotel|accommodation)\b",q) and not person:
         return Decimal(1),"per room/night"
     if unit=="food_person_day" and person and day and re.search(r"\b(food|meals?|dining)\b",q):
         return Decimal(1),"per traveler/day"
-    if unit=="food_person_meal" and person and re.search(r"per\s+meal|/meal|meal\s+for\s+one",q):
+    if unit=="food_person_meal" and ((person and re.search(r"per\s+meal|/meal",q)) or re.search(r"\bmeal\s+for\s+one\b",q)):
         return Decimal(3),"quoted per-person meal × 3 meals/day (planning assumption)"
     # Group-size-specific fares must not be reused for a different group.
     group_count=re.search(r"group\s+of\s+(\d+)",q)
@@ -106,7 +114,7 @@ def check_unit(quote,unit,req):
             return mult/Decimal(req.travelers),"shared group fare divided by travelers"+suffix
         if "_vehicle_" in unit and vehicle and all_in:
             return mult*Decimal(ceil(req.travelers/4))/Decimal(req.travelers),"shared vehicle(s), assumed max 4 travelers/vehicle, divided by travelers"+suffix
-    if unit=="activity_person" and (person or re.search(r"per\s+(?:entry|ticket)|/ticket|adult\s+ticket",q)):
+    if unit=="activity_person" and re.search(r"\b(?:entry|entrance|admission|ticket|fee)\b",q) and (person or re.search(r"per\s+(?:entry|ticket)|/ticket|adult\s+ticket",q)):
         return Decimal(1),"entry per traveler (full fare)"
     if unit=="activity_free" and re.search(r"\b(?:free entry|free admission|no entrance fee|no entry fee)\b",q) and not re.search(r"\b(?:not free|children|residents|except|only)\b",q):
         return Decimal(0),"explicit free admission"
@@ -127,9 +135,16 @@ def verify_estimate(est,field,req,sources,place=None):
         context=src.title+" "+src.snippet+" "+src.url
         # Reject unrelated locations. For attraction fees also require the
         # actual attraction name to occur in the supplied source context.
-        if not _includes_place(context,req.destination): continue
-        if field=="intercity_per_person_roundtrip" and not _includes_place(context,req.origin): continue
-        if field=="activity" and place and not _includes_place(context,place): continue
+        if not _includes_place(src.title+" "+quote,req.destination): continue
+        if field=="intercity_per_person_roundtrip":
+            # Title-only route context is accepted only when the quote has
+            # no competing place-to-place claim, and neither endpoint is
+            # separately named in a misleading sentence.
+            title_route=_route_matches(src.title,req)
+            quote_route=_route_matches(quote,req)
+            if not quote_route and not (title_route and not re.search(r"\bto\b|[-–—→]",norm(quote)) and not _includes_place(quote,req.origin) and not _includes_place(quote,req.destination)):
+                continue
+        if field=="activity" and place and not _includes_place(src.title+" "+quote,place): continue
         if field=="intercity_per_person_roundtrip":
             q=norm(quote)
             mode=req.transport.casefold()
@@ -150,6 +165,43 @@ def verify_estimate(est,field,req,sources,place=None):
         return Estimate(amount=float(avg*factor),currency=req.currency,source_ids=[sid],note=note,
                         quote=quote,basis=est.basis,min_amount=float(low),max_amount=float(high))
     return None
+
+def literal_price_candidates(source):
+    """Short verbatim clauses from the real snippet, not generated text."""
+    # Split prose, bullets, and table-like text conservatively. Keep the
+    # original case/characters so each result remains a literal quote.
+    for part in re.split(r"\n+|[;•]|(?<=[.!?])\s+(?=[A-Z])|\s+\|\s+",source.snippet):
+        part=part.strip()
+        if 5<=len(part)<=500:
+            yield part
+    # No whole-paragraph fallback: unrelated place and price sentences
+    # must not be combined into apparently relevant evidence.
+
+def extract_price(field,req,sources,place=None):
+    """Recover explicit unit prices even if the AI is unavailable.
+
+    Each candidate is checked by the same deterministic verifier. Never
+    interpret numbers with absent currency, location, or charging unit.
+    """
+    for src in sources.values():
+        for quote in dict.fromkeys(literal_price_candidates(src)):
+            context=src.title+" "+quote
+            if not _includes_place(context,req.destination):
+                continue
+            if field=="activity" and place and not _includes_place(context,place):
+                continue
+            if field=="room_per_night" and req.accommodation=="Budget" and re.search(r"\b(?:luxury|premium|5.star)\b",norm(quote)):
+                continue
+            for basis in UNITS.get(field,()):
+                candidate=Estimate(amount=0,currency=req.currency,source_ids=[src.id],quote=quote,basis=basis)
+                valid=verify_estimate(candidate,field,req,{src.id:src},place)
+                if valid is not None:
+                    return valid
+    return None
+
+def has_known_prices(plan):
+    """No evidence is not a zero-priced holiday."""
+    return any(line.source_ids and line.amount is not None for line in plan.budget_lines)
 
 # Spending limits, not regional cost estimates. Used ONLY when evidence is incomplete.
 GROUPS={"Travel":("Local transport","Round-trip transport"),"Food":("Food",),
