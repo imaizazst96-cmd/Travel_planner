@@ -14,7 +14,7 @@ def test_groq_agent_initialization(settings):
 
 def test_source_filter(req):
     state=RunState(req)
-    state.sources["S1"]=Source(id="S1",title="Test",url="https://example.org",snippet="Test")
+    state.sources["S1"]=Source(id="S1",title="Good",url="https://example.org",snippet="Good is a test attraction.")
     r=Research(attractions=[Attraction(name="Good",source_ids=["S1"]),Attraction(name="Invented",source_ids=["S99"])])
     assert [a.name for a in workflow.sanitize_research(r,state).attractions]==["Good"]
 

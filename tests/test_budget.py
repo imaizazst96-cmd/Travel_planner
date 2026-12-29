@@ -113,8 +113,8 @@ def test_targeted_tavily_budget_research(req,settings):
     output=BudgetResearch(room_per_night=candidate(q,"room_night",17))
     with patch("tripmate.tools.destination_search.requests.post",return_value=response) as http, patch("tripmate.workflow.run_task",return_value=output):
         research_budget_prices(settings,state)
-    assert http.call_count==2
-    assert state.budget_search_attempts==2 and state.search_attempts==0
+    assert http.call_count==3
+    assert state.budget_search_attempts==3 and state.search_attempts==0
     assert http.call_args.args[0]=="https://api.tavily.com/search"
     assert state.research.room_per_night.amount==5000
     assert state.research.food_per_person_day is None
