@@ -1,9 +1,9 @@
 """Structured dashboard renders tool outputs, not untrusted HTML."""
 import streamlit as st
-import plotly.express as px
 from tripmate.ui.export import plain_text, budget_csv, pdf_bytes
 from tripmate.ui.maps import render_trip_map
 from tripmate.ui.weather import render_weather
+from tripmate.ui.budget import render_budget
 
 def render_dashboard(state,settings=None):
     p=state.plan
@@ -20,10 +20,10 @@ def render_dashboard(state,settings=None):
             st.error("No sourced attractions were successfully extracted. This is only a partial budget/schedule draft, not a usable sightseeing itinerary. Inspect actual search sources below or try Ask TripMate.")
         a,b,c=st.columns(3)
         a.metric("Trip budget",f"{r.currency} {r.budget:,.0f}")
-        b.metric("Known estimated cost",f"{r.currency} {p.known_total:,.0f}")
+        b.metric("Known cost + 10% allowance",f"{r.currency} {p.known_total:,.0f}")
         c.metric("Remaining budget","Unknown" if p.remaining is None else f"{r.currency} {p.remaining:,.0f}")
         if p.known_total>r.budget: st.error(f"Known estimated costs exceed the budget by {r.currency} {p.known_total-r.budget:,.2f}.")
-        elif p.incomplete: st.warning("Budget incomplete — some costs are unknown. The displayed amount is a lower bound, not a confirmed total.")
+        elif p.incomplete: st.warning("Budget incomplete — some costs are unknown. The displayed amount excludes unknown expenses, so it is not a confirmed trip total.")
         else: st.success("Within estimated budget; verify prices before booking.")
         itinerary,weather,map_tab,budget,discover,packing=st.tabs(["Itinerary","Weather","Map","Budget","Discover","Packing"])
         with itinerary:
@@ -65,19 +65,7 @@ def render_dashboard(state,settings=None):
         with map_tab:
             render_trip_map(state)
         with budget:
-            st.progress(min(1.0,p.known_total/r.budget),text=f"{p.known_total/r.budget:.0%} of budget in known expenses")
-            rows=[{"Category":l.category,"Amount":l.amount,"Basis":l.note,"Sources":", ".join(l.source_ids)} for l in p.budget_lines]
-            rows.append({"Category":"Contingency","Amount":p.contingency,"Basis":"10% of known subtotal","Sources":""})
-            st.dataframe(rows,hide_index=True,width="stretch",column_config={"Amount":st.column_config.NumberColumn(r.currency,format="%.2f")})
-            known=[x for x in rows if x["Amount"] is not None and x["Amount"]>0]
-            if known:
-                fig=px.pie(known,names="Category",values="Amount",hole=.65,color_discrete_sequence=["#123D36","#147D70","#D4A373","#7895A0","#8CB5A2","#B7A69A"])
-                fig.update_layout(height=340,margin=dict(t=10,b=10,l=10,r=10))
-                st.plotly_chart(fig,width="stretch")
-            fig=px.bar(x=[d.date.strftime("%d %b") for d in p.days],y=[d.known_cost for d in p.days],
-                       labels={"x":"Trip date","y":f"Known cost ({r.currency})"},color_discrete_sequence=["#147D70"])
-            fig.update_layout(height=280,margin=dict(t=10,b=10,l=10,r=10))
-            st.plotly_chart(fig,width="stretch")
+            render_budget(p,state)
         with discover:
             if not state.research.attractions: st.info("No validated attractions available. Consult the retrieved sources.")
             for a in state.research.attractions:

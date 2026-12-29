@@ -15,6 +15,15 @@ def budget_csv(plan):
     out.writerow(["Contingency",plan.contingency,"10% of known subtotal"])
     out.writerow(["Known total",plan.known_total,plan.status])
     out.writerow(["Remaining",plan.remaining if plan.remaining is not None else "UNKNOWN",""])
+    if plan.allocation:
+        out.writerow([])
+        out.writerow(["Spending allocation",f"Cap ({plan.request.currency})","Known estimate","Range low","Range high","Evidence status","Source IDs"])
+        for line in plan.allocation.lines:
+            out.writerow([line.category,line.cap,line.known_estimate if line.known_estimate is not None else "UNKNOWN",
+                          line.estimate_low,line.estimate_high,line.basis,", ".join(line.source_ids)])
+        out.writerow(["Total allocation",plan.allocation.total_budget])
+        out.writerow(["Known shortfall",plan.allocation.known_shortfall])
+        out.writerow(["These are planned spending caps, not market price claims."])
     return buf.getvalue()
 
 def plain_text(plan):
@@ -28,6 +37,13 @@ def plain_text(plan):
         if day.unknown_costs: lines.append("Unknown: "+", ".join(day.unknown_costs))
     lines.extend(["","Budget breakdown"])
     for item in plan.budget_lines: lines.append(f"{item.category}: {item.amount if item.amount is not None else 'Unknown'}")
+    if plan.allocation:
+        lines.extend(["","Recommended spending limits",plan.allocation.status])
+        for item in plan.allocation.lines:
+            estimate="unknown" if item.known_estimate is None else f"{r.currency} {item.known_estimate:,.2f}"
+            lines.append(f"{item.category}: cap {r.currency} {item.cap:,.2f}; known estimate {estimate}. {item.basis}")
+        lines.append(f"Total allocated: {r.currency} {plan.allocation.total_budget:,.2f}")
+        lines.extend(plan.allocation.notes)
     lines.extend(["","Notes",*plan.warnings,"","Packing",*plan.packing])
     return "\n".join(lines)
 
@@ -39,7 +55,7 @@ def pdf_bytes(plan,sources):
     story=[]
     for index,line in enumerate(plain_text(plan).splitlines()):
         if not line: story.append(Spacer(1,8)); continue
-        style="Title" if index==0 else "Heading2" if line in ("Budget breakdown","Notes","Packing") or (len(line)==10 and line[4:5]=="-" and line[7:8]=="-") else "BodyText"
+        style="Title" if index==0 else "Heading2" if line in ("Budget breakdown","Recommended spending limits","Notes","Packing") or (len(line)==10 and line[4:5]=="-" and line[7:8]=="-") else "BodyText"
         story.append(Paragraph(escape(line),styles[style]))
     story.append(Paragraph("Sources",styles["Heading2"]))
     for source in sources:
