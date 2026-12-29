@@ -1,0 +1,153 @@
+# TripMate AI
+**Explore smarter. Travel better.** A genuine multi-agent travel planner with CrewAI, Groq, Tavily and Open-Meteo. Four specialized agents, three executable tools, and a responsive Streamlit dashboard.
+
+## How it works
+
+1. Travel Coordinator — parses a natural-language request or reviews a validated structured form. Missing essentials block execution. Natural-language requests require explicit confirmation.
+2. Destination Explorer — selects search queries and calls the real Tavily REST tool. Returned snippets and source IDs are stored per trip. The agent extracts candidates and estimates; unknown costs remain unknown.
+3. Weather Specialist — calls the Open-Meteo geocoder and forecast tool for the validated destination and dates. Partial and unavailable forecasts are explicit.
+4. Itinerary Architect — calls the native Python tool, which sorts activities, assigns non-overlapping time blocks, calculates group costs and contingency, and returns structured data. The dashboard uses tool output instead of LLM arithmetic.
+
+This is an explicitly sequenced four-agent workflow, implemented as staged CrewAI sequential Crew kickoffs with validated Python state between them. This allows the application to pause for clarification, validate source IDs and recover from a skipped tool without falsely claiming the agent performed it. Recovery tool calls are flagged in the activity log. There are exactly three custom primary tools. No OpenAI API required. No booking/payment functionality.
+
+## 1. Get your API keys
+
+| Service | Link | Configuration |
+|---|---|---|
+| Groq | https://console.groq.com/keys | GROQ_API_KEY |
+| Tavily | https://app.tavily.com/ | TAVILY_API_KEY |
+| Open-Meteo | https://open-meteo.com/ | No API key for non-commercial public API |
+
+Default LLM: **groq/openai/gpt-oss-20b** (Groq-hosted GPT OSS 20B). It supports tool calling. Change GROQ_MODEL to another Groq tool-capable model available to your account if needed. Use the prefix `groq/` before the Groq model ID. Free quotas are limited; check https://console.groq.com/docs/rate-limits and your account. Tavily search is limited to 3 live calls per trip by default. Open-Meteo licenses/usage: https://open-meteo.com/en/pricing.
+
+## 2. Run locally — Windows + VS Code
+
+Extract the ZIP. Open the extracted **tripmate_ai** directory in VS Code. Ensure the terminal is in the same folder as app.py. Install Python 3.12 from python.org (recommended/tested).
+
+PowerShell:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+If activation is blocked, use the venv Python directly instead:
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+Open the .env file in VS Code and replace the placeholder keys, without quotes or extra whitespace. Do not commit .env.
+
+```powershell
+python -m streamlit run app.py
+```
+
+Browser address: http://localhost:8501
+
+## 3. Deploy on Streamlit Community Cloud
+
+1. Create a new GitHub repository (for example, tripmate-ai).
+2. Upload the **contents** of the extracted tripmate_ai folder to the repo root. Include hidden .streamlit and .github directories, .gitignore and .env.example. Do not upload .env, actual keys, .venv, or cache files. The root should have app.py and requirements.txt.
+3. Open https://share.streamlit.io/ and sign in with GitHub.
+4. Create app, choose your repo, branch main, main file path **app.py**.
+5. Open Advanced settings and choose Python **3.12**.
+6. Paste these TOML secrets (replace the placeholders):
+   
+```toml
+GROQ_API_KEY = "your_actual_groq_key"
+TAVILY_API_KEY = "your_actual_tavily_key"
+GROQ_MODEL = "groq/openai/gpt-oss-20b"
+MAX_SEARCH_CALLS = "3"
+REQUEST_TIMEOUT = "20"
+```
+
+7. Save and deploy. CrewAI has substantial dependencies: initial installation can take several minutes. Open the app logs if deployment fails.
+8. Test using a short trip beginning within the next few days. Check "Behind your travel plan" to verify the three actual tool execution events.
+
+Official deployment docs: https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy
+
+**Quota protection:** Public deployment uses your Groq and Tavily keys on the server; anyone who can access the app may consume your quota. Restrict access if possible, or keep it private for your course demonstration. No keys are requested from end users or exposed in the UI. This student version does not include multi-user authentication, persistent accounts, per-user rate limits or a booking system.
+
+## 4. Example requests
+
+Use actual future dates relative to today:
+
+- Plan a 3-day trip from Mingora to Islamabad, Pakistan, starting tomorrow for 2 people, PKR 50,000. Include local food, nature and history.
+- Plan a 5-day trip to Karimabad, Pakistan, from Islamabad next month for 2 travelers with PKR 100,000, starting on the 15th. I enjoy photography and nature.
+- Plan a 3-day trip from Lahore to Istanbul, Türkiye, starting next Monday, 1 traveler, USD 800. Exclude flights from the budget.
+
+When using Open-Meteo, choose a specific town or city, country rather than an entire valley or country. If a geocoder match is ambiguous, refine the destination.
+
+## 5. Testing
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+Tests cover mocked genuine HTTP request paths, failure handling, cache and limits, forecast coverage, ambiguity, budgeting, weather-aware scheduling, unknown costs, source filtering, CrewAI agent initialization, orchestration fallback, export and Streamlit rendering. Test inputs are synthetic only and never used in the production UI.
+
+Optional **live** checks consume quota and require actual valid keys and internet access:
+
+```powershell
+python live_smoke.py
+python live_smoke.py --crew
+```
+
+The first exercises real Tavily and Open-Meteo. The second runs all four agents and three tools. Inspect status and recovery markers. A tool executed through recovery is real but is not an agent-selected call. Live keys are not included with the ZIP.
+
+## Structure
+
+```
+tripmate_ai/
+├── app.py                        # Streamlit entry point
+├── tripmate/
+│   ├── agents.py                  # Four CrewAI agents
+│   ├── workflow.py                # Tasks, staged orchestration
+│   ├── config.py                  # Environment/secrets
+│   ├── models.py                  # Pydantic contracts
+│   ├── state.py                   # Per-trip tool data and event log
+│   ├── tools/
+│   │   ├── destination_search.py  # Tavily search API
+│   │   ├── weather_checker.py     # Open-Meteo APIs
+│   │   └── itinerary_generator.py # Deterministic planner
+│   └── ui/
+│       ├── dashboard.py           # Results and activity
+│       ├── export.py              # PDF, CSV, text
+│       └── styles.css             # Responsive travel theme
+├── tests/
+├── .streamlit/config.toml
+├── .github/workflows/tests.yml
+├── .env.example
+├── .gitignore
+├── requirements.txt
+├── requirements-dev.txt
+├── live_smoke.py
+└── README.md
+```
+
+## Important limitations
+
+- The search agent extracts information from Tavily snippets, not independently verified booking inventory. Original source links are shown. Source ID validation prevents invented URLs, but cannot guarantee every extracted fact is correct.
+- Prices must be supported in the requested currency; unsupported or other-currency prices remain unknown rather than being exchanged using invented rates. Known costs are a lower bound. The app does not guarantee staying within a budget, find an optimal itinerary or book any service.
+- Itinerary tool uses a simple heuristic: interest ranking, weather, room assumptions, 30-minute buffers, opening times where supplied, and daily pace. No mapping/navigation API: actual road journey times, closure days, route distances, check-in times, geographic grouping and accessibility should be verified independently. Arrival/departure blocks are placeholders. Maximum trip duration 14 days and 20 travelers.
+- Weather is an actual forecast when available; no invented weather beyond the provider horizon (up to 16 days). Not a travel safety guarantee.
+- Search/cache and plan state are per browser session and trip, not shared persistently. Repeated UI reruns do not trigger extra requests. A new generation performs a new run.
+- PDF is generated locally with ReportLab; standard built-in fonts may not render some non-Latin scripts well. Use JSON or text for full Unicode data.
+- Hero photograph uses a remotely loaded Creative Commons Wikimedia image (no separate API/key required); a dark forest-green background remains if it cannot load. Photo: Zawar sheikh, [Attabad lake, Hunza Valley, Pakistan](https://commons.wikimedia.org/wiki/File:Attabad_lake,_Hunza_Valley,_Pakistan.jpg), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); display crop only.
+
+## Troubleshooting
+
+- **Missing API keys:** configure the secrets in Streamlit Advanced settings or local .env.
+- **401 / 403:** verify key and model access in provider dashboards.
+- **429 / rate limit:** wait for provider reset. Try a shorter trip or plan later; avoid repeated clicks. The default model may have low requests/tokens per minute.
+- **LLM output validation failure:** try structured input, use a more capable Groq tool-capable model supported by your account, or rerun once. The app displays partial results rather than fabricating output.
+- **Tavily no prices:** try a more specific destination. Unknown costs are intentionally not assumed zero.
+- **Weather unavailable:** use a specific city and country; for distant dates, check again closer to departure.
+- **Dependency error:** use Python 3.12 and a fresh virtual environment. Check the exact version in deployment logs.
+- **Hero image unavailable:** no functional impact.
+
