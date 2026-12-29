@@ -1,3 +1,20 @@
+# TripMate AI v6 — Research reliability and realistic budget/itinerary checks
+
+This patch addresses a real exported trip in which Tavily returned 30 evidence records, but Groq failed a destination function call and none of the market prices were verified. The result showed zero known costs and included geographically impractical day visits.
+
+## What's new
+- Separate the Destination Explorer's real tool calls (plain-text acknowledgement) from its no-tool structured JSON synthesis. If the provider rejects a call, retain actual retrieved data, run a bounded app-directed search if needed, synthesize from real evidence, and mark recovery in the execution log. Do not show a stale failure message when recovery worked. An attraction's name must occur in a referenced result.
+- Run separate focused price searches for hotel rooms, meals, round-trip transport and local transport, with an optional fifth attraction-fee query. Use Tavily's supported `include_raw_content: "text"` for budget searches and retain short literal price-bearing passages alongside snippets. Do not send full pages to the LLM. Source text is untrusted evidence, not commands.
+- Recover prices directly with Python from matching currency, location, charging unit and exact quote. Explicit one-way route prices are doubled with the stated return-fare assumption. Use the agent only for remaining price evidence; all candidates still require validation. Wrong-route and ambiguous-price quotations are rejected. Unknown stays unknown. Prices are not live booking quotes.
+- Treat unknown price totals as "Not established" in the dashboard and PDF/CSV rather than a zero-cost trip. The PDF includes actual price evidence and calculation notes when available.
+- Conservative single-base scheduling: after geocoding, hold unmapped/unverified or distant (>75 km straight-line from the base) places for separate route planning. Include estimated inter-site and return buffers, reserve whole arrival/departure days for long or unverified non-flight transfers, and hold exposed high-altitude activities when freezing/site forecast unavailable. No verified road routes or winter access guarantees.
+- Full chatbot routing, maps, weather, research, and spending caps are retained.
+
+## Deployment
+Apply on top of v5. Existing API keys and requirements are unchanged. New default `BUDGET_SEARCH_CALLS=4`, configurable 0–5. An existing Streamlit setting of 3 still works; 4 prioritizes the four core expense searches, 5 also allows attraction fees when needed. Extra queries use Tavily quota. Current service quota, source availability, market prices, road conditions, and date-specific opening times are not guaranteed. No external live test was performed with your API credentials; mock regression tests cover retrieval, price validation, schedule restrictions and app rendering.
+
+---
+
 # TripMate AI v5 — Smart request routing fix
 
 **Fixed:** comprehensive travel-planning prompts entered on the Ask TripMate page were previously routed to the weather-only tool because the chat checked for the word "weather" before recognizing a trip-planning request.

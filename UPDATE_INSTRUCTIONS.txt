@@ -1,22 +1,18 @@
-TripMate AI v5 — Comprehensive prompt routing fix
-Apply on top of your existing v4 project.
+TRIPMATE AI v6 — Destination research, budget and feasibility fixes
 
-1. Extract this ZIP (do not upload the ZIP itself).
-2. At GitHub repository root: replace app.py and README.md.
-3. In tripmate/: replace chat.py and workflow.py.
-4. In tripmate/ui/: replace chat.py (this is DIFFERENT from tripmate/chat.py).
-5. Optional: upload tests/test_intent_routing.py in existing tests/ folder.
-6. Commit and wait for Streamlit to redeploy or reboot from Manage app.
+Apply on top of your existing Version 5 repo. Extract ZIP. Do not upload ZIP itself.
+1. Root: optionally replace README.md and .env.example (example only).
+2. tripmate/: replace config.py, budget.py, workflow.py.
+3. tripmate/tools/: replace destination_search.py, itinerary_generator.py.
+4. tripmate/ui/: replace dashboard.py, budget.py, export.py.
+5. Optional tests: replace tests/test_budget.py and tests/test_workflow.py; add tests/test_v6_research.py.
+6. Commit, wait for deployment, and reboot Streamlit if necessary. Generate a NEW trip, not the old saved result.
 
-Do NOT re-upload earlier versions or delete any other files. No new folders, packages or APIs.
-Existing budget/weather/map modules and secrets remain intact.
+No new API keys, packages or directories. Leave app.py, chat.py, weather_checker.py, models.py and requirements.txt from v5 unchanged.
+Optional Streamlit secret: BUDGET_SEARCH_CALLS = "4" (0–5). 5 allows additional attraction fee research; additional searches consume Tavily quota. If you previously set 3, change to 4 to search the four core categories if needed.
 
-Retest: paste the same full Swat-to-Gilgit comprehensive travel prompt into Ask TripMate.
-It should switch automatically to Plan a trip and extract the full request; click Confirm & generate travel plan.
-The itinerary, weather, map, budget, discover and packing tabs should appear if the workflow can obtain and process data.
-API errors, missing forecasts, unsupported prices or unmapped locations remain explicitly disclosed.
-To test weather-only routing: Ask TripMate > What is the weather in Gilgit tomorrow?
-To test normal Q&A: Ask TripMate > Give me five famous places in Swat.
-To test mixed Q&A: Ask TripMate > Recommend five places in Swat and check the weather for tomorrow.
+Re-test the SAME Mingora-to-Gilgit prompt. Check the Sources & tool transparency section, Budget quotations, and itinerary/map. The new price searches are independent; raw page text is used if returned. Prices remain unknown when reliable literal same-currency location/unit/route-matched quotes cannot be obtained. No fabricated estimates.
+A shortfall or unknown price is a genuine limitation, not a programming failure. No actual road routing or winter access guarantee; geographically distant/unverified attractions are retained for discovery rather than scheduled as if they were local.
 
-58 offline tests passed, including exact reproduction of the former routing issue and Streamlit UI handoff, confirmation and result tabs with mocked providers. Not tested against live APIs using your keys.
+64 automated tests passed (including mocked actual HTTP calls, tool-use failure recovery, direct source price extraction, correct route, itinerary restrictions, unknown-price export and Streamlit UI). No live execution with your Groq/Tavily keys was performed.
+If any new failure occurs, share the exact Streamlit Cloud logs (without API keys) and tool activity plus source price snippets. No need to share secrets.
