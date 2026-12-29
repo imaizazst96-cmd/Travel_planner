@@ -40,27 +40,40 @@ st.header("Plan your trip")
 mode=st.radio("Planning mode",["Describe your trip","Customize your trip"],horizontal=True)
 request=None
 coordinator_done=False
+coordinator_method="crewai"
 if mode=="Describe your trip":
     text=st.text_area("Where would you like to go?",placeholder="Plan a 3-day trip from Mingora to Islamabad, Pakistan, starting 15 January for two people, PKR 50,000. Include nature and local food.",height=115,max_chars=2500)
+    hint=st.selectbox("Budget currency (if not stated above)",
+                      ["Auto","PKR","USD","EUR","GBP","AED","SAR","CAD","AUD","TRY","INR","JPY","CNY"],
+                      help="Auto infers PKR for clear domestic Pakistan trips, otherwise asks. Explicit currency in your request takes priority.")
     if st.button("Understand my request",type="primary",disabled=bool(settings.missing()) or not text.strip(),width="stretch"):
         st.session_state.pop("intake",None)
         with st.spinner("Travel Coordinator is extracting your preferences…"):
             try:
-                from tripmate.workflow import understand
-                st.session_state["intake"]=understand(settings,text)
+                from tripmate.workflow import understand, safe_error_message
+                st.session_state["intake"]=understand(settings,text,None if hint=="Auto" else hint)
                 st.session_state["intake_text"]=text
-            except Exception:
-                st.error("The coordinator could not validate your request. Check Groq model access or quota; try the structured form.")
+                st.session_state["intake_hint"]=hint
+            except Exception as exc:
+                # No provider payload, hidden reasoning or credentials in UI.
+                from tripmate.workflow import safe_error_message
+                st.error(safe_error_message(exc))
     intake=st.session_state.get("intake")
-    if intake and st.session_state.get("intake_text")==text:
+    if intake and st.session_state.get("intake_text")==text and st.session_state.get("intake_hint")==hint:
+        if intake.execution=="groq_json":
+            st.info("CrewAI's response formatting was recovered using Groq JSON mode. The extracted details still require your confirmation.")
         if intake.request is None:
             st.info(intake.question or "Please provide: "+", ".join(intake.missing))
+            st.caption("Edit your request above or select a budget currency, then click Understand my request again.")
         else:
             r=intake.request
-            st.success(f"{r.origin} → {r.destination} · {r.start_date} · {r.days} days · {r.travelers} travelers · {r.currency} {r.budget:,.2f}")
-            st.caption(f"Interests: {', '.join(r.interests) or 'Flexible'} · {r.pace} pace · {r.accommodation} accommodation")
+            st.success(f"{r.origin} → {r.destination} · {r.start_date:%d %b %Y} to {r.end_date:%d %b %Y} · {r.days} days · {r.travelers} travelers · {r.currency} {r.budget:,.2f} total")
+            st.caption(f"Interests: {', '.join(r.interests) or 'Flexible'} · {r.pace} pace · {r.accommodation} accommodation · Transport: {r.transport}")
+            for line in intake.assumptions:
+                st.caption("Assumption: "+line)
+            st.caption("Please confirm the dates, group size, transport, and budget currency before continuing. Edit your request if any detail is wrong.")
             if st.button("Confirm & generate travel plan",type="primary",width="stretch",disabled=bool(settings.missing()),key="plan_btn"):
-                request=r; coordinator_done=True
+                request=r; coordinator_done=True; coordinator_method=intake.execution
 else:
     with st.form("trip_form"):
         col1,col2=st.columns(2)
@@ -78,7 +91,7 @@ else:
         a,b,c=st.columns(3)
         pace=a.selectbox("Travel pace",["Relaxed","Balanced","Packed"],index=1)
         accommodation=b.selectbox("Accommodation",["Budget","Standard","Premium","Luxury"],index=1)
-        transport=c.selectbox("Transport preference",["Flexible","Public transport","Private car","Taxi","Train","Flight"])
+        transport=c.selectbox("Transport preference",["Flexible","Public transport","Road (flexible)","Private car","Taxi","Train","Flight"])
         include=st.checkbox("Include round-trip transport in budget",value=True)
         notes=st.text_area("Additional preferences (dietary, accessibility, children, arrival times)",max_chars=1000)
         submit=st.form_submit_button("Generate my travel plan",type="primary",width="stretch",disabled=bool(settings.missing()))
@@ -98,7 +111,7 @@ if request:
             panels[name].write(f"**{name}** · {message}")
         try:
             from tripmate.workflow import plan_trip
-            result=plan_trip(settings,request,progress,coordinator_done)
+            result=plan_trip(settings,request,progress,coordinator_done,coordinator_method)
             result.progress=lambda a,s:None
             st.session_state["result"]=result
             partial=bool(result.notices or not result.plan or result.plan.incomplete or not result.research.attractions or not result.weather or result.weather.status!="available")
