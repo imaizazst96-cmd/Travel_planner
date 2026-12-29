@@ -26,7 +26,7 @@ class DestinationSearchTool(BaseTool):
         start = perf_counter()
         state = self._state
         query = query.strip()[:300]
-        full_query = f"{state.request.destination} {query}"
+        full_query = f"{state.request.destination} {query}" if state.request else query
         key = full_query.casefold()
         def finish(status, summary, value):
             state.record("Destination Explorer", self.name, status, perf_counter()-start, summary, full_query)
@@ -39,7 +39,7 @@ class DestinationSearchTool(BaseTool):
         try:
             response = requests.post("https://api.tavily.com/search",
                 headers={"Authorization": f"Bearer {self._settings.tavily_key}"},
-                json={"query": full_query, "search_depth": "basic", "max_results": 4,
+                json={"query": full_query, "search_depth": "basic", "max_results": 5,
                       "include_answer": False, "include_raw_content": False},
                 timeout=self._settings.timeout)
             response.raise_for_status()

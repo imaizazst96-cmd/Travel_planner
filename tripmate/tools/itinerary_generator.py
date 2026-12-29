@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, PrivateAttr
 from crewai.tools import BaseTool
 from tripmate.models import Plan, DailyPlan, Slot, BudgetLine, TravelRequest, Research, Weather
 from tripmate.state import RunState
+from tripmate.geo import distance_km
 
 def money(x):
     return float(Decimal(str(x)).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP))
@@ -18,7 +19,13 @@ def minute(text):
 def clock(n):
     return f"{n//60:02d}:{n%60:02d}"
 
-def make_plan(req: TravelRequest, research: Research, weather: Weather | None, strategy="preferences") -> Plan:
+def make_plan(req: TravelRequest, research: Research, weather: Weather | None, strategy="preferences",
+              place_weather=None,mapped_places=None,origin_place=None,destination_place=None) -> Plan:
+    place_weather=place_weather or {}
+    mapped_places=mapped_places or {}
+    site_days={key:{d.date:d for d in w.days} for key,w in place_weather.items()}
+    long_road=bool(req.include_intercity and req.days>1 and origin_place and destination_place
+                   and distance_km(origin_place,destination_place)>100 and "flight" not in req.transport.casefold())
     warnings=["All prices are estimates from destination research, not booking quotes.",
               "Travel buffers are planning assumptions (30 minutes), not verified route times. Check opening days and hours before visiting."]
     if req.include_intercity:
@@ -44,7 +51,13 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
         day=req.start_date+timedelta(days=i)
         w=weather_by_day.get(day)
         bad=bool(w and w.unfavorable)
-        # Unfavorable weather excludes exposed outdoor activity, under known forecast.
+        # Exclude exposed/unknown activities when either the base or exact-site
+        # forecast flags adverse conditions. Missing forecasts remain tentative.
+        def site_day(a):
+            return site_days.get(a.name.casefold(),{}).get(day)
+        def suitable(a):
+            site=site_day(a)
+            return a.setting=="indoor" or not (bad or bool(site and site.unfavorable))
         def ranking(a):
             affinity=len(interests & {x.casefold() for x in a.interests})
             cost=estimate(a.cost_per_person)
@@ -58,19 +71,28 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
         blocks=[(9*60,12*60),(13*60,17*60),(17*60+30,20*60)]
         if req.include_intercity and req.days>1:
             if i==0:
-                blocks=blocks[1:]
-                slots.append(Slot(start="09:00",end="12:00",name="Arrival / transfer buffer",description="Placeholder; confirm actual journey and check-in.",cost=None))
+                blocks=[] if long_road else blocks[1:]
+                slots.append(Slot(start="09:00",end="20:00" if long_road else "12:00",name="Travel to destination / check-in",
+                    description="Reserved travel day; verify actual route, vehicle, road conditions and arrival time." if long_road else "Transfer buffer; confirm actual journey and check-in.",cost=None))
             if i==req.days-1:
-                blocks=blocks[:1]
+                blocks=[] if long_road else blocks[:1]
         last_area=""
+        previous_place=None
         for start,end in blocks:
             cursor=start
             while len(picked)<cap and cursor<end:
-                candidates=sorted((a for a in available if a not in picked and (not bad or a.setting=="indoor")),
-                    key=lambda a:(ranking(a)[:2], int(bool(last_area) and a.area!=last_area), ranking(a)[2:]))
+                def proximity(a):
+                    point=mapped_places.get(a.name.casefold())
+                    return distance_km(previous_place,point) if previous_place and point else 10000
+                candidates=sorted((a for a in available if a not in picked and suitable(a)),
+                    key=lambda a:(ranking(a)[:2], int(bool(last_area) and a.area!=last_area), proximity(a), ranking(a)[2:]))
                 chosen=None
                 for a in candidates:
-                    begin=max(cursor,minute(a.opens)) if a.opens else cursor
+                    point=mapped_places.get(a.name.casefold())
+                    # Approximate extra buffer, not a route or a driving ETA.
+                    additional=max(0,ceil(distance_km(previous_place,point)*1.5/30*60)-30) if previous_place and point else 0
+                    earliest=cursor+additional
+                    begin=max(earliest,minute(a.opens)) if a.opens else earliest
                     close=min(end,minute(a.closes)) if a.closes else end
                     if begin+a.minutes<=close:
                         chosen=(a,begin); break
@@ -84,20 +106,28 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
                 else:
                     activity_sum=money(activity_sum+cost)
                     known=money(known+cost)
+                sd=site_day(a)
+                actual=sd if sd and sd.available else w
+                note=("Site forecast: " if sd and sd.available else "Destination forecast: ")+actual.condition if actual and actual.available else "Forecast unavailable — activity tentative; verify before visit."
+                if actual and actual.unfavorable: note+="; indoor only if local access is safe."
+                point=mapped_places.get(a.name.casefold())
+                if point and not (sd and sd.available): note+=" Site-specific forecast unavailable; verify local conditions."
                 slots.append(Slot(start=clock(begin),end=clock(begin+a.minutes),name=a.name,
-                    description=a.description,setting=a.setting,cost=cost,source_ids=a.source_ids))
+                    description=a.description,setting=a.setting,cost=cost,source_ids=a.source_ids,weather_note=note,map_place=point))
                 picked.append(a)
                 cursor=begin+a.minutes+30
                 last_area=a.area
+                previous_place=point
         available=[a for a in available if a not in picked]
-        if not picked:
+        if not picked and not (long_road and i in (0,req.days-1)):
             slots.append(Slot(start="13:00" if i==0 and req.include_intercity and req.days>1 else "09:00",
                               end="14:00" if i==0 and req.include_intercity and req.days>1 else "10:00",
                               name="Free time / rest",description="No suitable researched attraction could be scheduled.",cost=0))
-        if i!=req.days-1 or not req.include_intercity or req.days==1:
+        if (i!=req.days-1 or not req.include_intercity or req.days==1) and not (long_road and i==0):
             slots.append(Slot(start="12:00",end="13:00",name="Lunch & rest",description="Meals included separately in the budget."))
         if req.include_intercity and req.days>1 and i==req.days-1:
-            slots.append(Slot(start="13:00",end="20:00",name="Departure / transfer buffer",description="Placeholder; confirm travel time and departure.",cost=None))
+            slots.append(Slot(start="09:00" if long_road else "13:00",end="20:00",name="Return journey / departure",
+                description="Reserved travel day; verify actual route and weather along the road." if long_road else "Transfer buffer; confirm travel time and departure.",cost=None))
         for label, amount, mult in [
             ("Accommodation",lodging,rooms if i<nights else 0),
             ("Food",food,req.travelers),
@@ -107,7 +137,10 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
             if amount is None: unknown.append(label)
             else: known=money(known+money(amount*mult))
         alt=[a.name for a in available if a.setting=="indoor" and a.name not in [p.name for p in picked]][:2]
-        note=(f"{w.condition}; indoor options prioritized due to forecast." if bad else w.condition) if w else "Forecast unavailable for this date; verify nearer departure."
+        risky_sites=sum(bool(d.get(day) and d[day].unfavorable) for d in site_days.values())
+        note=(f"{w.condition}; exposed activities excluded. Indoor options only if local access is safe." if bad else w.condition) if w and w.available else "Destination forecast unavailable for this date; exposed activities are tentative."
+        if risky_sites: note+=f" {risky_sites} mapped place(s) have adverse site forecasts; exposed visits excluded."
+        if w and w.snow_or_ice: note+=" Snow/ice forecast: avoid exposed walks and check road advisories."
         days.append(DailyPlan(date=day,slots=sorted(slots,key=lambda s:s.start),known_cost=known,
             unknown_costs=unknown,weather_note=note,alternatives=alt))
     def line(category, obj, quantity, note):
@@ -133,11 +166,15 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
     if incomplete: warnings.append("Some costs are unknown or in another currency. The known total is a lower-bound estimate; remaining budget cannot be determined.")
     if not research.attractions: warnings.append("No sourced attractions could be validated. This plan is incomplete.")
     if any(not any(s.setting for s in d.slots) for d in days): warnings.append("Some days contain only free time or transfer placeholders due to limited research or weather.")
-    if not weather or len(weather.days)<req.days: warnings.append("Some forecasts are unavailable; check weather closer to departure.")
+    if not weather or weather.status!="available": warnings.append("Some destination forecasts are unavailable; outdoor visits on those dates are tentative. Check again closer to departure.")
+    if long_road: warnings.append("First and last days are reserved for longer intercity road transfers based on straight-line distance; this is not a verified driving duration.")
+    if mapped_places: warnings.append("Mapped pins show OSM feature coordinates, not guaranteed entrances. Site forecasts are model estimates; weather and road closures can change.")
+    if place_weather and any(r.status!="available" for r in place_weather.values()): warnings.append("Some site-specific forecast dates are unavailable; city forecast is not a guarantee of mountain conditions.")
     if total>req.budget: warnings.append("Reduce accommodation/transport costs or select lower-cost attractions; no booking is performed.")
     packing=["Identification and travel documents","Phone, charger and power bank","Comfortable shoes","Reusable water bottle","Personal essentials"]
     if any(w.low is not None and w.low<15 for w in weather_by_day.values()): packing.append("Warm layers")
     if any(w.unfavorable for w in weather_by_day.values()): packing.append("Rain protection; check official local advisories")
+    if any(w.snow_or_ice for w in weather_by_day.values()) or any(w.snow_or_ice for days in site_days.values() for w in days.values()): packing.append("Winter layers and suitable footwear; avoid exposed icy paths")
     if any(w.high is not None and w.high>25 for w in weather_by_day.values()): packing.append("Sun protection and breathable clothing")
     return Plan(request=req,days=days,budget_lines=lines,known_subtotal=subtotal,contingency=contingency,
         known_total=total,remaining=remaining,incomplete=incomplete,status=status,warnings=warnings,packing=packing)
@@ -157,7 +194,8 @@ class ItineraryGeneratorTool(BaseTool):
         start=perf_counter()
         try:
             if strategy not in ("preferences","economical"): strategy="preferences"
-            self._state.plan=make_plan(self._state.request,self._state.research,self._state.weather,strategy)
+            self._state.plan=make_plan(self._state.request,self._state.research,self._state.weather,strategy,
+                self._state.place_weather,self._state.mapped_places,self._state.origin_place,self._state.destination_place)
             p=self._state.plan
             self._state.record("Itinerary Architect",self.name,"completed",perf_counter()-start,f"Generated {len(p.days)} days; {p.status}",strategy)
             return p.model_dump_json()
