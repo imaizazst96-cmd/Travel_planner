@@ -1,11 +1,12 @@
 """Deterministic scheduling and accounting. No network calls or LLM."""
 from datetime import timedelta
+import re
 from math import ceil
 from decimal import Decimal, ROUND_HALF_UP
 from time import perf_counter
 from pydantic import BaseModel, Field, PrivateAttr
 from crewai.tools import BaseTool
-from tripmate.models import Plan, DailyPlan, Slot, BudgetLine, TravelRequest, Research, Weather
+from tripmate.models import Plan, DailyPlan, Slot, BudgetLine, TravelRequest, Research, Weather, MapPlace
 from tripmate.state import RunState
 from tripmate.geo import distance_km
 from tripmate.budget import allocate_budget
@@ -21,12 +22,19 @@ def clock(n):
     return f"{n//60:02d}:{n%60:02d}"
 
 def make_plan(req: TravelRequest, research: Research, weather: Weather | None, strategy="preferences",
-              place_weather=None,mapped_places=None,origin_place=None,destination_place=None) -> Plan:
+              place_weather=None,mapped_places=None,origin_place=None,destination_place=None,mapping_attempted=False) -> Plan:
     place_weather=place_weather or {}
     mapped_places=mapped_places or {}
     site_days={key:{d.date:d for d in w.days} for key,w in place_weather.items()}
-    long_road=bool(req.include_intercity and req.days>1 and origin_place and destination_place
-                   and distance_km(origin_place,destination_place)>100 and "flight" not in req.transport.casefold())
+    # A validated destination weather geocode is also a legitimate city
+    # center when OSM couldn't resolve the endpoint. No LLM coordinates.
+    base=destination_place
+    if base is None and weather and weather.latitude is not None and weather.longitude is not None and weather.status in ("available","partial","unavailable") and weather.location:
+        try:
+            base=MapPlace(name=req.destination,latitude=weather.latitude,longitude=weather.longitude,address=weather.location,source="Open-Meteo geocoding")
+        except ValueError: pass
+    long_road=bool(req.include_intercity and req.days>1 and "flight" not in req.transport.casefold()
+                   and (not origin_place or not base or distance_km(origin_place,base)>100))
     warnings=["Source-backed prices are estimates from retrieved search text, not binding booking quotes. Unknown prices are not invented.",
               "Travel buffers are planning assumptions (30 minutes), not verified route times. Check opening days and hours before visiting."]
     if req.include_intercity:
@@ -43,6 +51,20 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
     intercity=estimate(research.intercity_per_person_roundtrip) if req.include_intercity else 0.0
     weather_by_day={w.date:w for w in (weather.days if weather else [])}
     available=list({a.name.casefold():a for a in research.attractions}.values())
+    held=[]
+    if mapping_attempted:
+        eligible=[]
+        for a in available:
+            point=mapped_places.get(a.name.casefold())
+            if not base or not point:
+                held.append(a.name+" (location or base unverified)")
+            elif distance_km(base,point)>75:
+                held.append(a.name+" (outside conservative single-base day-trip radius)")
+            else:
+                eligible.append(a)
+        available=eligible
+        if held:
+            warnings.append("Not scheduled; verify a separate route or base: "+", ".join(held)+". The 75 km straight-line screening radius is a conservative planning rule, not a driving distance.")
     interests={s.casefold() for s in req.interests}
     days=[]
     activity_sum=0.0
@@ -58,7 +80,15 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
             return site_days.get(a.name.casefold(),{}).get(day)
         def suitable(a):
             site=site_day(a)
-            return a.setting=="indoor" or not (bad or bool(site and site.unfavorable))
+            if a.setting=="indoor": return True
+            if bad or bool(site and site.unfavorable): return False
+            # Forecast alone does not verify winter mountain access. Hold
+            # exposed high-altitude trips if freezing or site data missing.
+            elevated=bool(re.search(r"\b(?:high[- ]altitude|mountaineer\w*|trek\w*|summit|glacier|mountain pass)\b",a.name+" "+a.description,re.I))
+            freezing=bool((w and w.low is not None and w.low<=0) or (site and site.low is not None and site.low<=0))
+            if mapping_attempted and elevated and (freezing or not site or not site.available):
+                return False
+            return True
         def ranking(a):
             affinity=len(interests & {x.casefold() for x in a.interests})
             cost=estimate(a.cost_per_person)
@@ -78,7 +108,8 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
             if i==req.days-1:
                 blocks=[] if long_road else blocks[:1]
         last_area=""
-        previous_place=None
+        previous_place=base if mapping_attempted else None
+        previous_end=9*60
         for start,end in blocks:
             cursor=start
             while len(picked)<cap and cursor<end:
@@ -91,10 +122,22 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
                 for a in candidates:
                     point=mapped_places.get(a.name.casefold())
                     # Approximate extra buffer, not a route or a driving ETA.
-                    additional=max(0,ceil(distance_km(previous_place,point)*1.5/30*60)-30) if previous_place and point else 0
-                    earliest=cursor+additional
+                    if mapping_attempted and previous_place and point:
+                        # Account for transfer from the base at the start, all
+                        # between-site travel, and return to base. Conservative
+                        # straight-line screening; not a verified road ETA.
+                        transfer=max(30,ceil(distance_km(previous_place,point)*1.5/30*60))
+                        earliest=max(cursor,previous_end+transfer)
+                    else:
+                        additional=max(0,ceil(distance_km(previous_place,point)*1.5/30*60)-30) if previous_place and point else 0
+                        earliest=cursor+additional
                     begin=max(earliest,minute(a.opens)) if a.opens else earliest
                     close=min(end,minute(a.closes)) if a.closes else end
+                    if mapping_attempted and a.setting!="indoor":
+                        close=min(close,17*60)
+                    if mapping_attempted and base and point:
+                        back=max(30,ceil(distance_km(point,base)*1.5/30*60))
+                        close=min(close,20*60-back)
                     if begin+a.minutes<=close:
                         chosen=(a,begin); break
                 if not chosen: break
@@ -121,7 +164,8 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
                     cost_low=money((a.cost_per_person.min_amount if a.cost_per_person.min_amount is not None else unit)*req.travelers) if cost is not None else None,
                     cost_high=money((a.cost_per_person.max_amount if a.cost_per_person.max_amount is not None else unit)*req.travelers) if cost is not None else None))
                 picked.append(a)
-                cursor=begin+a.minutes+30
+                previous_end=begin+a.minutes
+                cursor=previous_end+30
                 last_area=a.area
                 previous_place=point
         available=[a for a in available if a not in picked]
@@ -163,11 +207,11 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
         line("Food",research.food_per_person_day,req.days*req.travelers,"Per person per day"),
         line("Local transport",research.local_transport_group_day,req.days,"Shared group cost per day"),
         line("Round-trip transport",research.intercity_per_person_roundtrip,req.travelers if req.include_intercity else 0,"Per traveler round trip; excluded when not requested"),
-        BudgetLine(category="Activities",amount=activity_sum,note="Known activity fees only; others unknown" if activity_unknown else "Known planned activity fees",
+        BudgetLine(category="Activities",amount=None if (activity_unknown or not research.attractions or bool(held)) and activity_sum==0 and not any(slot.setting and slot.cost is not None for d in days for slot in d.slots) else activity_sum,note="Known activity fees only; others unknown" if activity_unknown or held or not research.attractions else "Known planned activity fees",
                    source_ids=list(dict.fromkeys(s for a in research.attractions if a.cost_per_person is not None
                        and any(slot.name==a.name and slot.setting and slot.cost is not None for d in days for slot in d.slots)
                        for s in a.cost_per_person.source_ids)),
-                   complete=not activity_unknown and bool(research.attractions),
+                   complete=not activity_unknown and not bool(held) and bool(research.attractions),
                    low=money(sum(slot.cost_low or 0 for d in days for slot in d.slots if slot.setting)),
                    high=money(sum(slot.cost_high or 0 for d in days for slot in d.slots if slot.setting)),
                    quotes=list(dict.fromkeys(slot.cost_quote for d in days for slot in d.slots if slot.cost_quote)))]
@@ -185,7 +229,7 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
     if not research.attractions: warnings.append("No sourced attractions could be validated. This plan is incomplete.")
     if any(not any(s.setting for s in d.slots) for d in days): warnings.append("Some days contain only free time or transfer placeholders due to limited research or weather.")
     if not weather or weather.status!="available": warnings.append("Some destination forecasts are unavailable; outdoor visits on those dates are tentative. Check again closer to departure.")
-    if long_road: warnings.append("First and last days are reserved for longer intercity road transfers based on straight-line distance; this is not a verified driving duration.")
+    if long_road: warnings.append("First and last days are reserved for longer or unverified intercity transfers; this is not a verified driving duration.")
     if mapped_places: warnings.append("Mapped pins show OSM feature coordinates, not guaranteed entrances. Site forecasts are model estimates; weather and road closures can change.")
     if place_weather and any(r.status!="available" for r in place_weather.values()): warnings.append("Some site-specific forecast dates are unavailable; city forecast is not a guarantee of mountain conditions.")
     if total>req.budget: warnings.append("Reduce accommodation/transport costs or select lower-cost attractions; no booking is performed.")
@@ -213,7 +257,8 @@ class ItineraryGeneratorTool(BaseTool):
         try:
             if strategy not in ("preferences","economical"): strategy="preferences"
             self._state.plan=make_plan(self._state.request,self._state.research,self._state.weather,strategy,
-                self._state.place_weather,self._state.mapped_places,self._state.origin_place,self._state.destination_place)
+                self._state.place_weather,self._state.mapped_places,self._state.origin_place,self._state.destination_place,
+                mapping_attempted=bool(self._state.mapped_places or self._state.unmapped_places or self._state.destination_place))
             p=self._state.plan
             self._state.record("Itinerary Architect",self.name,"completed",perf_counter()-start,f"Generated {len(p.days)} days; {p.status}",strategy)
             return p.model_dump_json()

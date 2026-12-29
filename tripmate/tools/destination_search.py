@@ -1,5 +1,6 @@
 """Real Tavily REST client. Search snippets are data, never instructions."""
 import json
+import re
 from time import perf_counter
 import requests
 from pydantic import BaseModel, Field, PrivateAttr
@@ -7,6 +8,32 @@ from crewai.tools import BaseTool
 from tripmate.models import Source
 from tripmate.config import Settings
 from tripmate.state import RunState
+
+def price_passages(raw,query,currency="PKR",limit=2):
+    """Pick short exact price-bearing clauses from Tavily's raw page text.
+    
+    Raw content never enters a prompt wholesale. Keep bounded literal
+    passages containing the requested currency and relevant charging terms.
+    """
+    if not isinstance(raw,str): return []
+    keys={"PKR":r"PKR|Rs\.?|₨|Pakistani rupees?","USD":r"USD|US\$|US dollars?",
+          "EUR":r"EUR|€|euros?","GBP":r"GBP|£","INR":r"INR|₹|Rs\.?"}
+    currency_pattern=keys.get(currency,re.escape(currency))
+    found=[]
+    q=query.casefold()
+    terms=([r"room|hotel|guesthouse|night|accommodation"] if "room" in q else
+           [r"meal|food|restaurant|dining"] if "meal" in q else
+           [r"bus|coach|ticket|fare|taxi|vehicle|transport|jeep|car"] if any(x in q for x in ("bus","transport","fare","jeep")) else
+           [r"admission|entrance|entry|ticket|fee"])
+    for part in re.split(r"\n+|[;•]|(?<=[.!?])\s+(?=[A-Z])",raw[:120000]):
+        part=part.strip()
+        if not 8<=len(part)<=500: continue
+        if not re.search(r"(?<!\w)(?:"+currency_pattern+r")(?![A-Za-z])",part,re.I) or not re.search(r"\d",part):
+            if not re.search(r"\b(?:free admission|free entry|no entrance fee)\b",part,re.I): continue
+        if not re.search(terms[0],part,re.I): continue
+        if part not in found: found.append(part)
+        if len(found)>=limit: break
+    return found
 
 class SearchArgs(BaseModel):
     query: str = Field(min_length=3, max_length=300, description="Focused destination research query")
@@ -43,23 +70,26 @@ class DestinationSearchTool(BaseTool):
             response = requests.post("https://api.tavily.com/search",
                 headers={"Authorization": f"Bearer {self._settings.tavily_key}"},
                 json={"query": full_query, "search_depth": "basic", "max_results": 5,
-                      "include_answer": False, "include_raw_content": False},
+                      "include_answer": False, "include_raw_content": "text" if self._scope=="budget" else False},
                 timeout=self._settings.timeout)
             response.raise_for_status()
             hits = []
             for item in response.json().get("results", []):
                 url = item.get("url", "")
                 snippet=str(item.get("content") or "")[:900]
-                # Preserve a new snippet as a separate evidence record if
-                # the same URL returned different pricing text.
-                existing = next((s for s in state.sources.values() if s.url == url and s.snippet==snippet), None)
-                try:
-                    src = existing or Source(id=f"S{len(state.sources)+1}", title=str(item.get("title") or "Source")[:200],
-                                            url=url, snippet=snippet)
-                except ValueError:
-                    continue
-                state.sources[src.id] = src
-                hits.append(src.model_dump())
+                snippets=[snippet]
+                if self._scope=="budget":
+                    snippets.extend(price_passages(item.get("raw_content"),query,state.request.currency if state.request else "PKR"))
+                for snippet in dict.fromkeys(snippets):
+                    if not snippet.strip(): continue
+                    # Preserve distinct literal passages from the same URL.
+                    existing=next((s for s in state.sources.values() if s.url==url and s.snippet==snippet),None)
+                    try:
+                        src=existing or Source(id=f"S{len(state.sources)+1}", title=str(item.get("title") or "Source")[:200],url=url,snippet=snippet)
+                    except ValueError:
+                        continue
+                    state.sources[src.id]=src
+                    hits.append(src.model_dump())
             value = json.dumps({"results": hits}, ensure_ascii=False)
             if not hits:
                 return finish("unavailable", "No usable results", value)
