@@ -1,3 +1,16 @@
+# TripMate AI v4 — Evidence-based budget planner
+
+The Budget tab now displays a **group spending allocation** (Travel, Food, Stay, Recreation, Emergency / buffer), an independent **known cost estimate**, price ranges, missing-price status, a doughnut chart, daily expenses and links to source quotations. All caps add up to the submitted budget exactly to two decimal places.
+
+- The Destination Explorer uses the existing real Tavily tool for up to 3 additional focused pricing searches by default (hotel/food, transportation, and recreation when relevant). The same Groq model extracts candidate price quotes; Python checks the literal quote against the returned snippet, verifies location, requested currency and charging unit, and calculates the cost from the quote rather than trusting the LLM's amount.
+- The itinerary tool scales daily meals, rooms × nights, round-trip tickets, local travel, and entrance fees by the relevant traveler/group count. It uses the midpoint of explicit price ranges and retains the low/high estimates. Explicit one-way quotes are doubled as a stated assumption; per-person meal quotes are multiplied by three meals/day. Currency mismatches, ambiguous units and unsupported prices remain unknown. Starting-from-only prices are not accepted as reliable full estimates. Quoted prices can be stale, incomplete or not available for the chosen dates; cross-check the linked source.
+- If some prices are missing, the spending allocation reserves up to 10% of the total budget for emergencies (when affordable), funds the known estimates, and splits remaining funds among incomplete categories with relative default weights Travel 40, Food 20, Stay 30, Recreation 10. These are **planning limits, not estimates of real market prices**. No paid recreation is allocated if it is known to be unnecessary; no overnight lodging for a day trip. If known prices exceed the budget, essentials are prioritized, the shortfall is shown and the plan is not represented as affordable. If all estimates are complete, surplus is shown as unallocated buffer.
+- Exported CSV, PDF and JSON include the spending allocation. Existing chat, destination search, weather, maps and four-agent/three-primary-tool architecture are retained.
+
+**Deployment:** Apply the v4 files in their matching directories on top of v3. No new dependency or API key. Existing Streamlit secrets remain unchanged. Optionally set `BUDGET_SEARCH_CALLS = "3"` (0–3) in Streamlit Secrets. This is in addition to the normal destination-search allowance; extra searches and one additional Groq extraction may use more quota. All source verification is conservative; when a quote cannot be checked, the price stays unknown.
+
+---
+
 # TripMate AI v3 — Travel assistant + planner
 
 **New in v3**
@@ -35,7 +48,7 @@ This is an explicitly sequenced four-agent workflow, implemented as staged CrewA
 | Tavily | https://app.tavily.com/ | TAVILY_API_KEY |
 | Open-Meteo | https://open-meteo.com/ | No API key for non-commercial public API |
 
-Default LLM: **groq/openai/gpt-oss-20b** (Groq-hosted GPT OSS 20B). It supports tool calling. Change GROQ_MODEL to another Groq tool-capable model available to your account if needed. Use the prefix `groq/` before the Groq model ID. Free quotas are limited; check https://console.groq.com/docs/rate-limits and your account. Tavily search is limited to 3 live calls per trip by default. Open-Meteo licenses/usage: https://open-meteo.com/en/pricing.
+Default LLM: **groq/openai/gpt-oss-20b** (Groq-hosted GPT OSS 20B). It supports tool calling. Change GROQ_MODEL to another Groq tool-capable model available to your account if needed. Use the prefix `groq/` before the Groq model ID. Free quotas are limited; check https://console.groq.com/docs/rate-limits and your account. Initial Tavily destination research is limited to 3 live calls per trip by default, plus up to 3 targeted budget research searches. Open-Meteo licenses/usage: https://open-meteo.com/en/pricing.
 
 ## 2. Run locally — Windows + VS Code
 
@@ -150,7 +163,7 @@ tripmate_ai/
 ## Important limitations
 
 - The search agent extracts information from Tavily snippets, not independently verified booking inventory. Original source links are shown. Source ID validation prevents invented URLs, but cannot guarantee every extracted fact is correct.
-- Prices must be supported in the requested currency; unsupported or other-currency prices remain unknown rather than being exchanged using invented rates. Known costs are a lower bound. The app does not guarantee staying within a budget, find an optimal itinerary or book any service.
+- Prices must be supported in the requested currency; unsupported or other-currency prices remain unknown rather than being exchanged using invented rates. Known estimated costs exclude unknown expenses and are not a guaranteed total. The app does not guarantee staying within a budget, find an optimal itinerary or book any service.
 - Itinerary tool uses a simple heuristic: interest ranking, weather, room assumptions, 30-minute buffers, opening times where supplied, and daily pace. No mapping/navigation API: actual road journey times, closure days, route distances, check-in times, geographic grouping and accessibility should be verified independently. Arrival/departure blocks are placeholders. Maximum trip duration 14 days and 20 travelers.
 - Weather is an actual forecast when available; no invented weather beyond the provider horizon (up to 16 days). Not a travel safety guarantee.
 - Search/cache and plan state are per browser session and trip, not shared persistently. Repeated UI reruns do not trigger extra requests. A new generation performs a new run.

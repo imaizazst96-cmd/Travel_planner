@@ -21,7 +21,7 @@ try:
 except (FileNotFoundError, st.errors.StreamlitSecretNotFoundError):
     settings=Settings.load()
 except ValueError:
-    st.error("Invalid MAX_SEARCH_CALLS or REQUEST_TIMEOUT configuration."); st.stop()
+    st.error("Invalid MAX_SEARCH_CALLS, BUDGET_SEARCH_CALLS or REQUEST_TIMEOUT configuration."); st.stop()
 if settings.missing():
     st.warning("Configure "+", ".join(settings.missing())+" in Streamlit Secrets or a local .env file before generating a trip.")
 with st.sidebar:
