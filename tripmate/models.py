@@ -1,0 +1,152 @@
+"""Shared validated contracts for the agents and deterministic planner."""
+from datetime import date, timedelta
+from typing import Literal
+from urllib.parse import urlparse
+from pydantic import BaseModel, Field, model_validator, field_validator
+
+Currency = Literal["PKR", "USD", "EUR", "GBP", "AED", "SAR", "CAD", "AUD", "TRY", "INR", "JPY", "CNY"]
+
+class TravelRequest(BaseModel):
+    origin: str = Field(min_length=1, max_length=120)
+    destination: str = Field(min_length=2, max_length=120, description="City or town, country or region")
+    start_date: date
+    days: int = Field(ge=1, le=14)
+    travelers: int = Field(ge=1, le=20)
+    budget: float = Field(gt=0, le=1e10, allow_inf_nan=False)
+    currency: Currency
+    interests: list[str] = Field(default_factory=list, max_length=12)
+    pace: Literal["Relaxed", "Balanced", "Packed"] = "Balanced"
+    accommodation: Literal["Budget", "Standard", "Premium", "Luxury"] = "Standard"
+    transport: str = Field(default="Flexible", max_length=100)
+    notes: str = Field(default="", max_length=1000)
+    include_intercity: bool = True
+    rooms: int | None = Field(default=None, ge=1, le=20)
+    
+    @property
+    def end_date(self) -> date:
+        return self.start_date + timedelta(days=self.days-1)
+
+    @model_validator(mode="after")
+    def valid_dates(self):
+        if self.start_date < date.today():
+            raise ValueError("Start date cannot be in the past.")
+        if not self.origin.strip() or not self.destination.strip():
+            raise ValueError("Origin and destination are required.")
+        return self
+
+class Intake(BaseModel):
+    request: TravelRequest | None = None
+    missing: list[str] = Field(default_factory=list)
+    question: str = ""
+
+class Source(BaseModel):
+    id: str
+    title: str
+    url: str
+    snippet: str
+    @field_validator("url")
+    @classmethod
+    def safe_url(cls, v):
+        p = urlparse(v)
+        if p.scheme not in ("http", "https") or not p.netloc or p.username or p.password:
+            raise ValueError("Invalid web URL")
+        return v
+
+class Estimate(BaseModel):
+    amount: float = Field(ge=0, le=1e10, allow_inf_nan=False)
+    currency: str = Field(min_length=3, max_length=3)
+    source_ids: list[str] = Field(min_length=1, max_length=4)
+    note: str = Field(default="", max_length=300)
+
+class Attraction(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=400)
+    interests: list[str] = Field(default_factory=list, max_length=8)
+    setting: Literal["indoor", "outdoor", "mixed", "unknown"] = "unknown"
+    area: str = Field(default="", max_length=100)
+    minutes: int = Field(default=90, ge=30, le=480)
+    duration_note: str = "Planning estimate"
+    opens: str | None = Field(default=None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    closes: str | None = Field(default=None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    cost_per_person: Estimate | None = None
+    source_ids: list[str] = Field(min_length=1, max_length=4)
+
+class Research(BaseModel):
+    attractions: list[Attraction] = Field(default_factory=list, max_length=30)
+    room_per_night: Estimate | None = None
+    food_per_person_day: Estimate | None = None
+    local_transport_group_day: Estimate | None = None
+    intercity_per_person_roundtrip: Estimate | None = None
+    accommodation_notes: list[str] = Field(default_factory=list, max_length=6)
+    transport_notes: list[str] = Field(default_factory=list, max_length=6)
+    food_notes: list[str] = Field(default_factory=list, max_length=6)
+
+class DayWeather(BaseModel):
+    date: date
+    condition: str
+    high: float | None = None
+    low: float | None = None
+    rain_probability: float | None = None
+    wind_kmh: float | None = None
+    code: int | None = None
+
+    @property
+    def unfavorable(self):
+        return ((self.rain_probability or 0) >= 60 or (self.wind_kmh or 0) >= 40
+                or (self.code is not None and self.code >= 51)
+                or (self.high is not None and self.high >= 38))
+
+class Weather(BaseModel):
+    status: Literal["available", "partial", "unavailable", "ambiguous", "error"]
+    location: str = ""
+    latitude: float | None = None
+    longitude: float | None = None
+    timezone: str = ""
+    days: list[DayWeather] = Field(default_factory=list)
+    message: str = ""
+    retrieved_at: str = ""
+
+class Slot(BaseModel):
+    start: str
+    end: str
+    name: str
+    description: str = ""
+    setting: str = ""
+    cost: float | None = None
+    source_ids: list[str] = Field(default_factory=list)
+
+class DailyPlan(BaseModel):
+    date: date
+    slots: list[Slot]
+    known_cost: float
+    unknown_costs: list[str]
+    weather_note: str
+    alternatives: list[str] = Field(default_factory=list)
+
+class BudgetLine(BaseModel):
+    category: str
+    amount: float | None = None
+    note: str = ""
+    source_ids: list[str] = Field(default_factory=list)
+
+class Plan(BaseModel):
+    request: TravelRequest
+    days: list[DailyPlan]
+    budget_lines: list[BudgetLine]
+    known_subtotal: float
+    contingency: float
+    known_total: float
+    remaining: float | None
+    incomplete: bool
+    status: str
+    warnings: list[str]
+    packing: list[str]
+
+class ToolEvent(BaseModel):
+    agent: str
+    tool: str
+    status: Literal["completed", "failed", "unavailable", "cached"]
+    duration_seconds: float
+    summary: str
+    input_summary: str = ""
+    recovery: bool = False
