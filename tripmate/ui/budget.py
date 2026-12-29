@@ -1,6 +1,7 @@
 """Budget dashboard: evidence-backed estimates versus planning commitments."""
 import streamlit as st
 import plotly.express as px
+from tripmate.budget import has_known_prices
 
 def render_budget(plan,state):
     r=plan.request
@@ -11,7 +12,7 @@ def render_budget(plan,state):
         st.caption("Total group budget • Caps are how much you may spend, not a promise of local prices.")
         c1,c2,c3=st.columns(3)
         c1.metric("Available budget",fmt(a.total_budget))
-        c2.metric("Known estimated expenses",fmt(a.known_estimate))
+        c2.metric("Known estimated expenses",fmt(a.known_estimate) if has_known_prices(plan) else "Not established")
         c3.metric("Emergency / unallocated",fmt(a.lines[-1].cap))
         if a.known_shortfall>0:
             st.error(f"Known estimates exceed your entire budget by {fmt(a.known_shortfall)} before any unpriced costs. Revise the trip or raise the budget.")
@@ -49,7 +50,7 @@ def render_budget(plan,state):
         with st.expander("How the spending limits are calculated"):
             for note in a.notes: st.write(note)
     st.subheader("Researched costs and evidence")
-    st.caption("Only literal, currency- and unit-checked quotes from retrieved web snippets contribute to the estimated cost. Search results can be outdated or incomplete, so check original sources.")
+    st.caption("Only literal, currency- and unit-checked quotes from retrieved source text contribute to the estimated cost. Search results can be outdated or incomplete, so check original sources.")
     rows=[]
     for line in plan.budget_lines:
         rows.append({"Expense":line.category,"Known estimate":line.amount if line.complete or line.amount else None,
@@ -60,7 +61,7 @@ def render_budget(plan,state):
     st.dataframe(rows,hide_index=True,width="stretch",column_config={
         k:st.column_config.NumberColumn(f"{k} ({r.currency})",format="%.2f")
         for k in ("Known estimate","Range low","Range high")})
-    st.write(f"**Known subtotal: {fmt(plan.known_subtotal)}**")
+    st.write(f"**Known subtotal: {fmt(plan.known_subtotal) if has_known_prices(plan) else 'Not established'}**")
     st.caption("The emergency reserve shown above is a spending allocation, not an extra known expense. The older known-total metric includes a separate 10% allowance on known expenses.")
     for line in plan.budget_lines:
         if not line.quotes:
@@ -75,6 +76,9 @@ def render_budget(plan,state):
                     st.markdown(f"**{sid}** — {src.title}")
                     st.link_button("Verify original source",src.url,key=f"budget-source-{line.category}-{sid}")
     st.subheader("Known expenses by day")
+    if not has_known_prices(plan):
+        st.info("No verified prices available for a daily expense chart.")
+        return
     fig=px.bar(x=[d.date.strftime("%d %b") for d in plan.days],y=[d.known_cost for d in plan.days],
                labels={"x":"Trip date","y":f"Known expenses ({r.currency})"},color_discrete_sequence=["#147D70"])
     fig.update_layout(height=280,margin=dict(t=10,b=10,l=10,r=10))

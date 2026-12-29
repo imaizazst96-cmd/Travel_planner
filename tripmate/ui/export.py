@@ -6,14 +6,15 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A4
+from tripmate.budget import has_known_prices
 
 def budget_csv(plan):
     buf=StringIO()
     out=writer(buf)
     out.writerow(["Category",f"Known amount ({plan.request.currency})","Notes"])
     for line in plan.budget_lines: out.writerow([line.category,line.amount if line.amount is not None else "UNKNOWN",line.note])
-    out.writerow(["Contingency",plan.contingency,"10% of known subtotal"])
-    out.writerow(["Known total",plan.known_total,plan.status])
+    out.writerow(["Contingency",plan.contingency if has_known_prices(plan) else "UNKNOWN","10% of known subtotal"])
+    out.writerow(["Known total",plan.known_total if has_known_prices(plan) else "UNKNOWN",plan.status])
     out.writerow(["Remaining",plan.remaining if plan.remaining is not None else "UNKNOWN",""])
     if plan.allocation:
         out.writerow([])
@@ -28,15 +29,20 @@ def budget_csv(plan):
 
 def plain_text(plan):
     r=plan.request
+    total=f"{r.currency} {plan.known_total:,.2f}" if has_known_prices(plan) else "Not established (no verified price)"
     lines=[f"TripMate AI | {r.destination}",f"{r.start_date} to {r.end_date} · {r.travelers} traveler(s)",
-           f"Known estimated total: {r.currency} {plan.known_total:,.2f} ({plan.status})"]
+           f"Known estimated total: {total} ({plan.status})"]
     for day in plan.days:
         lines.extend(["",str(day.date),day.weather_note])
         lines.extend(f"{s.start}–{s.end}  {s.name} — {s.description}" for s in day.slots)
-        lines.append(f"Known daily cost: {r.currency} {day.known_cost:,.2f}")
+        lines.append("Known daily cost: "+("Unknown" if day.known_cost==0 and day.unknown_costs else f"{r.currency} {day.known_cost:,.2f}"))
         if day.unknown_costs: lines.append("Unknown: "+", ".join(day.unknown_costs))
     lines.extend(["","Budget breakdown"])
-    for item in plan.budget_lines: lines.append(f"{item.category}: {item.amount if item.amount is not None else 'Unknown'}")
+    for item in plan.budget_lines:
+        lines.append(f"{item.category}: {item.amount if item.amount is not None else 'Unknown'}")
+        if item.quotes:
+            lines.append(f"Calculation: {item.note}; Sources: {', '.join(item.source_ids)}")
+            lines.extend("Price evidence: "+quote for quote in item.quotes)
     if plan.allocation:
         lines.extend(["","Recommended spending limits",plan.allocation.status])
         for item in plan.allocation.lines:

@@ -4,6 +4,7 @@ from tripmate.ui.export import plain_text, budget_csv, pdf_bytes
 from tripmate.ui.maps import render_trip_map
 from tripmate.ui.weather import render_weather
 from tripmate.ui.budget import render_budget
+from tripmate.budget import has_known_prices
 
 def render_dashboard(state,settings=None):
     p=state.plan
@@ -20,10 +21,10 @@ def render_dashboard(state,settings=None):
             st.error("No sourced attractions were successfully extracted. This is only a partial budget/schedule draft, not a usable sightseeing itinerary. Inspect actual search sources below or try Ask TripMate.")
         a,b,c=st.columns(3)
         a.metric("Trip budget",f"{r.currency} {r.budget:,.0f}")
-        b.metric("Known cost + 10% allowance",f"{r.currency} {p.known_total:,.0f}")
+        b.metric("Known cost + 10% allowance",f"{r.currency} {p.known_total:,.0f}" if has_known_prices(p) else "Not established")
         c.metric("Remaining budget","Unknown" if p.remaining is None else f"{r.currency} {p.remaining:,.0f}")
         if p.known_total>r.budget: st.error(f"Known estimated costs exceed the budget by {r.currency} {p.known_total-r.budget:,.2f}.")
-        elif p.incomplete: st.warning("Budget incomplete — some costs are unknown. The displayed amount excludes unknown expenses, so it is not a confirmed trip total.")
+        elif p.incomplete: st.warning("Budget incomplete — some costs are unknown. Verified estimates exclude unknown expenses, so no complete trip total is available.")
         else: st.success("Within estimated budget; verify prices before booking.")
         itinerary,weather,map_tab,budget,discover,packing=st.tabs(["Itinerary","Weather","Map","Budget","Discover","Packing"])
         with itinerary:
@@ -43,7 +44,7 @@ def render_dashboard(state,settings=None):
                         from tripmate.ui.maps import search_link
                         details.link_button("View location",search_link(f"{slot.map_place.latitude:.6f},{slot.map_place.longitude:.6f}"))
                     if slot.source_ids: details.caption("Sources: "+", ".join(slot.source_ids))
-            st.write(f"Known daily cost: **{r.currency} {d.known_cost:,.2f}**")
+            st.write("Known daily cost: **"+("Unknown" if d.known_cost==0 and d.unknown_costs else f"{r.currency} {d.known_cost:,.2f}")+"**")
             if d.unknown_costs: st.caption("Unknown costs: "+", ".join(d.unknown_costs))
             if d.alternatives: st.write("Indoor alternatives: "+", ".join(d.alternatives))
         with weather:
@@ -101,5 +102,5 @@ def render_dashboard(state,settings=None):
         for src in state.sources.values():
             st.markdown(f"**{src.id} · {src.title}**")
             st.write(src.snippet)
-            st.link_button("Open source",src.url)
+            st.link_button("Open source",src.url,key=f"research-source-{src.id}")
         st.caption("Search: Tavily · Forecast: Open-Meteo")
