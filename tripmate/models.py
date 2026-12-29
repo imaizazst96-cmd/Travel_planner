@@ -90,6 +90,28 @@ class Research(BaseModel):
     transport_notes: list[str] = Field(default_factory=list, max_length=6)
     food_notes: list[str] = Field(default_factory=list, max_length=6)
 
+class MapPlace(BaseModel):
+    """Coordinates come only from a geocoding API, never from an LLM."""
+    name: str
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    address: str
+    osm_url: str | None = None
+    kind: str = ""
+    source: str = "OpenStreetMap / Nominatim"
+
+class ChatPlace(BaseModel):
+    name: str
+    area: str = ""
+    description: str = ""
+    source_ids: list[str] = Field(default_factory=list, max_length=4)
+
+class ChatReply(BaseModel):
+    answer: str = Field(min_length=1, max_length=6000)
+    source_ids: list[str] = Field(default_factory=list, max_length=16)
+    places: list[ChatPlace] = Field(default_factory=list, max_length=12)
+    destination: str = Field(default="", max_length=120)
+
 class DayWeather(BaseModel):
     date: date
     condition: str
@@ -98,11 +120,22 @@ class DayWeather(BaseModel):
     rain_probability: float | None = None
     wind_kmh: float | None = None
     code: int | None = None
+    snowfall_cm: float | None = None
+    precipitation_mm: float | None = None
+
+    @property
+    def available(self):
+        return self.code is not None and self.high is not None and self.low is not None
+
+    @property
+    def snow_or_ice(self):
+        return ((self.snowfall_cm or 0) > 0 or self.code in (56,57,66,67,71,73,75,77,85,86)
+                or (self.low is not None and self.low <= 0 and (self.precipitation_mm or 0)>0))
 
     @property
     def unfavorable(self):
-        return ((self.rain_probability or 0) >= 60 or (self.wind_kmh or 0) >= 40
-                or (self.code is not None and self.code >= 51)
+        return (self.snow_or_ice or (self.rain_probability or 0) >= 60 or (self.wind_kmh or 0) >= 40
+                or self.code in (45,48) or (self.code is not None and self.code >= 51)
                 or (self.high is not None and self.high >= 38))
 
 class Weather(BaseModel):
@@ -123,6 +156,8 @@ class Slot(BaseModel):
     setting: str = ""
     cost: float | None = None
     source_ids: list[str] = Field(default_factory=list)
+    weather_note: str = ""
+    map_place: MapPlace | None = None
 
 class DailyPlan(BaseModel):
     date: date
