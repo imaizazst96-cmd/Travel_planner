@@ -17,10 +17,11 @@ class DestinationSearchTool(BaseTool):
     args_schema: type[BaseModel] = SearchArgs
     _settings: Settings = PrivateAttr()
     _state: RunState = PrivateAttr()
+    _scope: str = PrivateAttr(default="general")
 
-    def __init__(self, settings, state, **kwargs):
+    def __init__(self, settings, state, scope="general", **kwargs):
         super().__init__(**kwargs)
-        self._settings, self._state = settings, state
+        self._settings, self._state, self._scope = settings, state, scope
 
     def _run(self, query: str) -> str:
         start = perf_counter()
@@ -33,9 +34,11 @@ class DestinationSearchTool(BaseTool):
             return value
         if key in state.search_cache:
             return finish("cached", "Reused a successful search in this trip", state.search_cache[key])
-        if state.search_attempts >= self._settings.max_search_calls:
+        counter="budget_search_attempts" if self._scope=="budget" else "search_attempts"
+        cap=self._settings.budget_search_calls if self._scope=="budget" else self._settings.max_search_calls
+        if getattr(state,counter)>=cap:
             return finish("unavailable", "Search limit reached", '{"error":"Search call cap reached"}')
-        state.search_attempts += 1
+        setattr(state,counter,getattr(state,counter)+1)
         try:
             response = requests.post("https://api.tavily.com/search",
                 headers={"Authorization": f"Bearer {self._settings.tavily_key}"},
@@ -46,10 +49,13 @@ class DestinationSearchTool(BaseTool):
             hits = []
             for item in response.json().get("results", []):
                 url = item.get("url", "")
-                existing = next((s for s in state.sources.values() if s.url == url), None)
+                snippet=str(item.get("content") or "")[:900]
+                # Preserve a new snippet as a separate evidence record if
+                # the same URL returned different pricing text.
+                existing = next((s for s in state.sources.values() if s.url == url and s.snippet==snippet), None)
                 try:
                     src = existing or Source(id=f"S{len(state.sources)+1}", title=str(item.get("title") or "Source")[:200],
-                                            url=url, snippet=str(item.get("content") or "")[:900])
+                                            url=url, snippet=snippet)
                 except ValueError:
                     continue
                 state.sources[src.id] = src

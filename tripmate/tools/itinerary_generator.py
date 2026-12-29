@@ -8,6 +8,7 @@ from crewai.tools import BaseTool
 from tripmate.models import Plan, DailyPlan, Slot, BudgetLine, TravelRequest, Research, Weather
 from tripmate.state import RunState
 from tripmate.geo import distance_km
+from tripmate.budget import allocate_budget
 
 def money(x):
     return float(Decimal(str(x)).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP))
@@ -26,7 +27,7 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
     site_days={key:{d.date:d for d in w.days} for key,w in place_weather.items()}
     long_road=bool(req.include_intercity and req.days>1 and origin_place and destination_place
                    and distance_km(origin_place,destination_place)>100 and "flight" not in req.transport.casefold())
-    warnings=["All prices are estimates from destination research, not booking quotes.",
+    warnings=["Source-backed prices are estimates from retrieved search text, not binding booking quotes. Unknown prices are not invented.",
               "Travel buffers are planning assumptions (30 minutes), not verified route times. Check opening days and hours before visiting."]
     if req.include_intercity:
         warnings.append("Intercity/international transport cost covers an estimated round trip only; arrival and departure timing must be confirmed.")
@@ -113,7 +114,12 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
                 point=mapped_places.get(a.name.casefold())
                 if point and not (sd and sd.available): note+=" Site-specific forecast unavailable; verify local conditions."
                 slots.append(Slot(start=clock(begin),end=clock(begin+a.minutes),name=a.name,
-                    description=a.description,setting=a.setting,cost=cost,source_ids=a.source_ids,weather_note=note,map_place=point))
+                    description=a.description,setting=a.setting,cost=cost,
+                    source_ids=list(dict.fromkeys(a.source_ids+(a.cost_per_person.source_ids if cost is not None else []))),
+                    weather_note=note,map_place=point,
+                    cost_quote=(a.cost_per_person.quote if cost is not None else ""),
+                    cost_low=money((a.cost_per_person.min_amount if a.cost_per_person.min_amount is not None else unit)*req.travelers) if cost is not None else None,
+                    cost_high=money((a.cost_per_person.max_amount if a.cost_per_person.max_amount is not None else unit)*req.travelers) if cost is not None else None))
                 picked.append(a)
                 cursor=begin+a.minutes+30
                 last_area=a.area
@@ -145,25 +151,37 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
             unknown_costs=unknown,weather_note=note,alternatives=alt))
     def line(category, obj, quantity, note):
         value=estimate(obj)
+        known=value is not None and quantity>0
+        low=money((obj.min_amount if obj.min_amount is not None else value)*quantity) if known else (0 if quantity==0 else None)
+        high=money((obj.max_amount if obj.max_amount is not None else value)*quantity) if known else (0 if quantity==0 else None)
         return BudgetLine(category=category,amount=0 if quantity==0 else None if value is None else money(value*quantity),
-                          note=note,source_ids=obj.source_ids if obj and value is not None else [])
+                          note=note+(" — "+obj.note if known and obj.note else ""),
+                          source_ids=obj.source_ids if known else [],complete=quantity==0 or known,
+                          low=low,high=high,quotes=[obj.quote] if known and obj.quote else [])
     lines=[
         line("Accommodation",research.room_per_night,rooms*nights,f"{rooms} room(s) × {nights} night(s); two travelers per room assumed unless specified"),
         line("Food",research.food_per_person_day,req.days*req.travelers,"Per person per day"),
         line("Local transport",research.local_transport_group_day,req.days,"Shared group cost per day"),
         line("Round-trip transport",research.intercity_per_person_roundtrip,req.travelers if req.include_intercity else 0,"Per traveler round trip; excluded when not requested"),
-        BudgetLine(category="Activities",amount=activity_sum,note="Known activity fees only" if activity_unknown else "Known planned activity fees",
-                   source_ids=list(dict.fromkeys(s for d in days for slot in d.slots if slot.cost is not None and slot.setting for s in slot.source_ids)))]
+        BudgetLine(category="Activities",amount=activity_sum,note="Known activity fees only; others unknown" if activity_unknown else "Known planned activity fees",
+                   source_ids=list(dict.fromkeys(s for a in research.attractions if a.cost_per_person is not None
+                       and any(slot.name==a.name and slot.setting and slot.cost is not None for d in days for slot in d.slots)
+                       for s in a.cost_per_person.source_ids)),
+                   complete=not activity_unknown and bool(research.attractions),
+                   low=money(sum(slot.cost_low or 0 for d in days for slot in d.slots if slot.setting)),
+                   high=money(sum(slot.cost_high or 0 for d in days for slot in d.slots if slot.setting)),
+                   quotes=list(dict.fromkeys(slot.cost_quote for d in days for slot in d.slots if slot.cost_quote)))]
+    allocation=allocate_budget(req,lines)
     subtotal=money(sum(l.amount or 0 for l in lines))
     # Align rounding to daily costs. The difference can be a few cents.
     difference=money(subtotal-sum(d.known_cost for d in days))
     days[-1].known_cost=money(days[-1].known_cost+difference)
     contingency=money(subtotal*.1)
     total=money(subtotal+contingency)
-    incomplete=activity_unknown or any(l.amount is None for l in lines)
+    incomplete=any(not l.complete or l.amount is None for l in lines)
     remaining=None if incomplete else money(req.budget-total)
     status="Known costs exceed budget" if total>req.budget else "Incomplete estimate" if incomplete else "Within estimated budget"
-    if incomplete: warnings.append("Some costs are unknown or in another currency. The known total is a lower-bound estimate; remaining budget cannot be determined.")
+    if incomplete: warnings.append("Some costs are unknown or in another currency. The known total excludes unknown expenses; remaining budget cannot be determined.")
     if not research.attractions: warnings.append("No sourced attractions could be validated. This plan is incomplete.")
     if any(not any(s.setting for s in d.slots) for d in days): warnings.append("Some days contain only free time or transfer placeholders due to limited research or weather.")
     if not weather or weather.status!="available": warnings.append("Some destination forecasts are unavailable; outdoor visits on those dates are tentative. Check again closer to departure.")
@@ -177,7 +195,7 @@ def make_plan(req: TravelRequest, research: Research, weather: Weather | None, s
     if any(w.snow_or_ice for w in weather_by_day.values()) or any(w.snow_or_ice for days in site_days.values() for w in days.values()): packing.append("Winter layers and suitable footwear; avoid exposed icy paths")
     if any(w.high is not None and w.high>25 for w in weather_by_day.values()): packing.append("Sun protection and breathable clothing")
     return Plan(request=req,days=days,budget_lines=lines,known_subtotal=subtotal,contingency=contingency,
-        known_total=total,remaining=remaining,incomplete=incomplete,status=status,warnings=warnings,packing=packing)
+        known_total=total,remaining=remaining,incomplete=incomplete,status=status,warnings=warnings,packing=packing,allocation=allocation)
 
 class ItineraryArgs(BaseModel):
     strategy: str = Field(default="preferences",description="Use preferences or economical to prioritize lower estimated activity costs")
